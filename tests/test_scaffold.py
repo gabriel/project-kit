@@ -34,7 +34,7 @@ class ScaffoldTests(unittest.TestCase):
         for kind, extra in (
             ("mac", {"mac-build", "beta"}),
             ("ios", {"ios-build", "testflight", "ios-archive", "ios-upload"}),
-            ("mac-ios", {"mac-build", "beta", "ios-build", "testflight", "ios-archive", "ios-upload"}),
+            ("apple", {"mac-build", "beta", "ios-build", "testflight", "ios-archive", "ios-upload"}),
             ("rust", {"release"}),
         ):
             with self.subTest(kind=kind):
@@ -62,7 +62,7 @@ class ScaffoldTests(unittest.TestCase):
                         self.assertNotIn(str(ROOT), contents)
                         self.assertNotRegex(contents, r"@[A-Z_]+@")
 
-    def test_legacy_apple_alias_generates_the_same_shared_project(self):
+    def test_mac_ios_alias_generates_the_same_shared_project(self):
         def generated(kind):
             root = self.root / kind / "Notes"
             self.invoke("new", kind, root, "--bundle-id", "org.example.Notes")
@@ -74,8 +74,8 @@ class ScaffoldTests(unittest.TestCase):
     def test_new_help_and_errors_list_the_current_starters(self):
         for output in (self.invoke("new", "--help").stdout,
                        self.invoke("new", "unknown", "Notes", ok=False).stderr):
-            self.assertIn("mac-ios", output)
-            self.assertNotIn("apple", output)
+            self.assertIn("apple", output)
+            self.assertNotIn("mac-ios", output)
 
     def test_rejects_overwrites_and_unsafe_names_before_writing(self):
         existing = self.root / "Notes"

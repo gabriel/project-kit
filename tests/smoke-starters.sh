@@ -15,7 +15,7 @@ if [[ $# -gt 0 ]]; then
   test "$("$tool" --version)" = "project-kit $version"
 fi
 cd "$work"
-"$tool" new mac-ios "$work/Apple app" --name Notes --bundle-id org.example.Notes
+"$tool" new apple "$work/Apple app" --name Notes --bundle-id org.example.Notes
 (
   cd "$work/Apple app"
   mise install

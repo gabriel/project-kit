@@ -11,18 +11,18 @@ import testflight
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / "templates"
-PLATFORMS = {"mac": ["mac"], "ios": ["ios"], "mac-ios": ["mac", "ios"]}
+PLATFORMS = {"mac": ["mac"], "ios": ["ios"], "apple": ["mac", "ios"]}
 
 
 def starter_kind(value):
-    # Accept the 0.1.0 spelling before argparse validates the advertised choices.
-    return "mac-ios" if value == "apple" else value
+    # Accept the 0.1.1 spelling before argparse validates the advertised choices.
+    return "apple" if value == "mac-ios" else value
 
 
 def add_commands(commands):
     new = commands.add_parser("new", help="Create a standalone project with mise tasks")
     new.add_argument("kind", type=starter_kind, choices=[*PLATFORMS, "rust"],
-                     help="Use mac-ios for one SwiftUI app targeting both macOS and iOS")
+                     help="Use apple for one SwiftUI app targeting both macOS and iOS")
     new.add_argument("directory", type=Path, help="New or empty directory, e.g. ~/projects/Notes")
     new.add_argument("--name", help="App or crate name (default: directory name)")
     new.add_argument("--bundle-id", help="Apple bundle identifier (default: com.example.NAME)")
