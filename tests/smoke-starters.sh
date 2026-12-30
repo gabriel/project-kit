@@ -2,7 +2,7 @@
 # Real native builds, without Developer ID credentials, provisioning or uploads.
 set -euo pipefail
 unset MAC_DEVELOPER_ID MAC_NOTARY_PROFILE IOS_TEAM IOS_BUILD_NUMBER CARGO_TARGET_DIR
-unset PROJECT_KIT_SWIFTDEPOT SWIFTDEPOT_OFFLINE
+unset PROJECT_KIT_SWIFTDEPOT SWIFTDEPOT_OFFLINE SWIFTDEPOT_SCRATCH SWIFTDEPOT_INCREMENTAL
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export SWIFTDEPOT_CACHE="$work/shared cache"
@@ -86,6 +86,16 @@ import DepotKit
   cd "$work/Other checkout"
   SWIFTDEPOT_OFFLINE=1 mise mac-build
   SWIFTDEPOT_OFFLINE=1 mise test
+  # Adopt the existing project and its standalone package. Neither task
+  # should need the Git rewrite or a manually supplied Xcode lockfile.
+  "$tool" add swiftdepot
+  packages="$(mise swiftdepot --offline)"
+  test "$(git -C "$packages/checkouts/DepotKit" rev-parse HEAD)" = "$revision"
+  mise swiftdepot --offline --incremental build -- -quiet -configuration Debug \
+    -destination 'generic/platform=macOS' -derivedDataPath .build/adopted CODE_SIGNING_ALLOWED=NO
+  test -x .build/adopted/Build/Products/Debug/Notes.app/Contents/MacOS/Notes
+  "$tool" add swiftdepot Core
+  (cd Core && mise swiftdepot --offline test)
   test ! -e "$shared"
   git diff --exit-code
 

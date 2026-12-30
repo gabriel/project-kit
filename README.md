@@ -81,8 +81,64 @@ After an online build and test, try `SWIFTDEPOT_OFFLINE=1 mise build` or
 For a single native build, use `PROJECT_KIT_SWIFTDEPOT=0 mise build`.
 On Intel Macs or older toolchains with Xcode 26+, start with
 `project-kit new mac Notes --no-swiftdepot` to omit the SwiftDepot install.
-The same flag works for `ios` and `apple`. Existing apps and Rust starters
-keep their current package workflows.
+The same flag works for `ios` and `apple`. For a project you already have,
+[add a SwiftDepot task](#use-swiftdepot-in-an-existing-app).
+
+## Use SwiftDepot in an existing app
+
+From a trusted checkout, add a standalone mise task. It leaves your existing
+build, signing and release tasks, tool pins and lockfiles alone.
+
+```sh
+project-kit add swiftdepot
+mise swiftdepot build
+mise swiftdepot --json-stats
+```
+
+Review and commit `mise-tasks/swiftdepot`. The task pins SwiftDepot with the same
+version and checksum as new Apple projects. Teammates only need mise, Python 3
+and the [Apple toolchain](#start-a-project). If automatic tool installation is
+disabled, run `mise install --include-task-tools` first.
+
+Project Kit looks for an Xcode project or workspace in the checkout root,
+then one directory below it, and considers a root `Package.swift`. It asks
+you to choose when there are multiple candidates or shared schemes. Generate
+any missing Xcode project first. You can also select a target explicitly.
+
+```sh
+project-kit add swiftdepot Notes --project app/Notes.xcodeproj --scheme Notes
+project-kit add swiftdepot Suite --workspace Suite.xcworkspace --scheme "Suite Mac"
+project-kit add swiftdepot Library --package Client --local-package ../Shared
+```
+
+Paths are relative to the checkout, except `--local-package` which is relative
+to `--package`. Repeat it for each local SwiftPM dependency, including transitive
+ones. Xcode projects declare their own local packages.
+
+Run the task from the checkout. Put SwiftDepot flags before the action and
+native build or test arguments after it.
+
+```sh
+mise swiftdepot build -- -configuration Debug -destination 'generic/platform=iOS Simulator'
+mise swiftdepot --offline build -- -destination 'platform=macOS'
+mise swiftdepot test -- --filter ParserTests   # standalone Swift package
+mise swiftdepot --incremental build
+```
+
+- `mise swiftdepot` prints the private package path for an existing build
+  script. `build` and `test` pass it straight to Xcode or SwiftPM with locked
+  resolution. Keep any app-specific setup or build wrapper around the task.
+- For new remote dependencies or a missing required lock, run
+  `mise swiftdepot resolve` to let the native resolver select versions.
+  Review and commit the resulting lockfiles. A local-only graph needs no
+  lockfile. Xcode can also use the lock of a sole local package.
+- Change the shared cache with `SWIFTDEPOT_CACHE`. Give concurrent builds
+  separate `SWIFTDEPOT_SCRATCH` directories (default `.build/swiftdepot/app`).
+  Ignore generated build outputs in Git. Use `--incremental` only in trusted
+  private workspaces with reliable timestamps, such as local APFS.
+- `--offline` requires a previously validated graph and applies to restore.
+  The subsequent build has its own network behavior. The equivalent environment
+  variables are `SWIFTDEPOT_OFFLINE=1` and `SWIFTDEPOT_INCREMENTAL=1`.
 
 ## Mac betas
 
@@ -123,7 +179,7 @@ If upload fails, [check App Store Connect](https://developer.apple.com/help/app-
 before running `mise ios-upload` with the same settings. After processing,
 [assign the build to internal testers](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
 
-## Add tasks to an existing app
+## Add distribution tasks to an existing app
 
 Use `project-kit add` to install a file task in a trusted app checkout.
 Omit the directory to use the current one. The command checks for conflicting

@@ -1,7 +1,9 @@
 """Run generated Apple tasks with isolated, recording command-line tools."""
 
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,9 @@ from pathlib import Path
 
 tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
+if tool == "swiftdepot" and args == ["--version"]:
+    print("swiftdepot", os.getenv("DEPOT_VERSION", "0.2.3"))
+    sys.exit()
 if tool == "plutil":
     print(Path(args[-1]).read_text())
     sys.exit()
@@ -147,3 +152,158 @@ class PackageTasks(unittest.TestCase):
                          [["xcodebuild", "-project", "Notes.xcodeproj", "-scheme", "Notes", "build"]])
         self.assertEqual(self.invoke("test", PROJECT_KIT_SWIFTDEPOT="0"),
                          [["swift", "test", "--package-path", "Core"]])
+
+
+@unittest.skipUnless(shutil.which("mise"), "requires mise")
+class AdoptedPackages(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="existing app ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.task = self.root / "mise-tasks/swiftdepot"
+        self.cache = self.root / "shared cache"
+        self.scratch = self.root / "my scratch"
+        self.packages = str(self.scratch / "graph")
+        self.tools = dict(PATH=f"{self.root}:{Path(sys.executable).parent}", HOME=str(self.root),
+                          SWIFTDEPOT_CACHE=str(self.cache), SWIFTDEPOT_SCRATCH=str(self.scratch),
+                          SHARED_LOCK=str(self.root / "shared/Package.resolved"))
+        for name in ("swift", "xcodebuild", "swiftdepot"):
+            tool = self.root / name
+            tool.write_text(TOOLS)
+            tool.chmod(0o755)
+
+    def add(self, *args, ok=True):
+        cli = Path(__file__).resolve().parents[1] / "project-kit"
+        result = subprocess.run([sys.executable, cli, "add", "swiftdepot", self.root, *args],
+                                text=True, capture_output=True, timeout=20,
+                                env=dict(os.environ, MISE_TRUSTED_CONFIG_PATHS=str(self.root)))
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        return result.stderr
+
+    def invoke(self, *args, status=0, **env):
+        result = subprocess.run([self.task, *args], cwd=self.root.parent, env={**self.tools, **env},
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, status, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        log = self.root / "calls"
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        log.unlink(missing_ok=True)
+        return result, calls
+
+    def test_project_preserves_mise_config_and_supplies_strict_xcode_flags(self):
+        project = self.root / "My Notes.xcodeproj"
+        schemes = project / "xcshareddata/xcschemes"
+        schemes.mkdir(parents=True)
+        (project / "project.pbxproj").touch()
+        (schemes / "Notes' $(touch injected).xcscheme").touch()
+        config = self.root / "mise.toml"
+        original = '[tools."github:gabriel/swift-depot"]\nversion = "0.1.0"\n[tasks]\nbuild = "true"\n'
+        config.write_text(original)
+        self.add()
+        self.assertEqual(config.read_text(), original)
+        before = self.task.read_bytes()
+        self.assertNotIn(str(self.root), self.task.read_text())
+        self.assertIn("already exists", self.add(ok=False))
+        self.assertEqual(self.task.read_bytes(), before)
+        scheme = "Notes' $(touch injected)"
+        destination = "generic/platform=iOS Simulator"
+        result, (depot, build) = self.invoke("--offline", "--incremental", "build", "--", "-destination", destination)
+        self.assertEqual(depot, ["swiftdepot", "--cache", str(self.cache), "--scratch", str(self.scratch),
+                                 "--offline", "--incremental", "xcode", project.name, "--scheme", scheme])
+        self.assertEqual(build, ["xcodebuild", "-project", project.name, "-scheme", scheme,
+                                 "-clonedSourcePackagesDirPath", self.packages, "-onlyUsePackageVersionsFromResolvedFile",
+                                 "-skipPackageUpdates", "-destination", destination, "build"])
+        self.assertFalse((self.root / "injected").exists())
+        self.assertFalse(Path(self.tools["SHARED_LOCK"]).exists())
+        self.assertEqual(result.stdout, "")
+
+    def test_workspace_and_explicit_native_resolve(self):
+        path = "App/Notes.xcworkspace"
+        (self.root / path).mkdir(parents=True)
+        (self.root / path / "contents.xcworkspacedata").touch()
+        self.add("--workspace", path, "--scheme", "Notes iOS")
+        _, (resolve,) = self.invoke("resolve")
+        self.assertEqual(resolve, ["xcodebuild", "-workspace", path, "-scheme", "Notes iOS",
+                                   "-resolvePackageDependencies"])
+        self.assertTrue(Path(self.tools["SHARED_LOCK"]).exists())
+        _, (depot, test) = self.invoke("test", "-quiet")
+        self.assertEqual(depot[-4:], ["xcode", path, "--scheme", "Notes iOS"])
+        self.assertEqual(test[:5], resolve[:5])
+        self.assertEqual(test[-2:], ["-quiet", "test"])
+
+    def test_package_with_local_dependencies_and_restore_for_existing_scripts(self):
+        for directory in ("Library", "Shared Kit", "Extras"):
+            (self.root / directory).mkdir()
+            (self.root / directory / "Package.swift").touch()
+        self.add("--package", "Library", "--local-package", "../Shared Kit", "--local-package", "../Extras")
+        result, (restore,) = self.invoke()
+        self.assertEqual(result.stdout, self.packages + "\n")
+        self.assertEqual(restore[-6:], ["package", "Library", "--local-package", "../Shared Kit",
+                                       "--local-package", "../Extras"])
+        _, (restore,) = self.invoke("--json-stats", "restore", SWIFTDEPOT_OFFLINE="1", SWIFTDEPOT_INCREMENTAL="1")
+        self.assertEqual(restore[5:8], ["--offline", "--incremental", "--json-stats"])
+        _, (resolve,) = self.invoke("resolve")
+        self.assertEqual(resolve, ["swift", "package", "--package-path", "Library", "resolve"])
+        for action in ("build", "test"):
+            _, (depot, swift) = self.invoke(action, "-c", "release")
+            self.assertEqual(swift, ["swift", action, "--package-path", "Library", "--scratch-path",
+                                     self.packages, "--force-resolved-versions", "-c", "release"])
+
+    def test_stops_before_build_on_error_or_invalid_output(self):
+        (self.root / "Package.swift").touch()
+        self.add()
+        for env, status in [({"FAIL_RESTORE": "1"}, 7), ({"INVALID_OUTPUT": "1"}, 1)]:
+            _, (depot,) = self.invoke("build", status=status, **env)
+            self.assertEqual(depot[-2:], ["package", "."])
+        wrong, calls = self.invoke("build", status=2, DEPOT_VERSION="0.1.0")
+        self.assertIn("--include-task-tools", wrong.stderr)
+        self.assertFalse(calls)
+        for args in [("--offline", "resolve"), ("build", "--scratch-path=elsewhere"),
+                     ("test", "--package-path", ".."), ("build", "-scheme", "Other"),
+                     ("--json-stats", "test"), ("restore", "extra")]:
+            _, calls = self.invoke(*args, status=2)
+            self.assertFalse(calls)
+
+    def test_discovery_ignores_build_output_and_refuses_ambiguous_projects_and_schemes(self):
+        project = self.root / "app/Notes.xcodeproj"
+        schemes = project / "xcshareddata/xcschemes"
+        schemes.mkdir(parents=True)
+        (project / "project.pbxproj").touch()
+        (self.root / ".build/Other.xcodeproj").mkdir(parents=True)
+        manifest = self.root / "Package.swift"
+        manifest.touch()
+        self.assertIn("--project app/Notes.xcodeproj", self.add(ok=False))
+        manifest.unlink()
+        self.assertIn("--scheme", self.add(ok=False))
+        (schemes / "Mac.xcscheme").touch()
+        (schemes / "iOS.xcscheme").touch()
+        self.assertIn("Mac, iOS", self.add(ok=False))
+        self.assertFalse(self.task.parent.exists())
+        self.add("--scheme", "iOS")
+        _, (depot,) = self.invoke()
+        self.assertEqual(depot[-4:], ["xcode", "app/Notes.xcodeproj", "--scheme", "iOS"])
+
+    def test_invalid_inputs_and_escaping_paths_never_write_a_task(self):
+        self.assertIn("--package", self.add(ok=False))
+        (self.root / "Package.swift").touch()
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "Package.swift").touch()
+            (self.root / "linked").symlink_to(other)
+            for args in [("--package", str(self.root)), ("--package", "linked"),
+                         ("--package", ".", "--scheme", "Mac"),
+                         ("--package", ".", "--local-package", "linked"),
+                         ("--package", ".", "--local-package", "Missing"),
+                         ("--project", "Missing.xcodeproj"), ("--workspace", "."),
+                         ("--package", ".", "--project", "Missing.xcodeproj")]:
+                self.add(*args, ok=False)
+                self.assertFalse(self.task.parent.exists())
+            self.task.parent.symlink_to(other)
+            self.assertIn("symlink", self.add(ok=False))
+            self.assertFalse((Path(other) / "swiftdepot").exists())
+
+    def test_never_shadows_an_existing_task_alias(self):
+        (self.root / "Package.swift").touch()
+        (self.root / "mise.toml").write_text('[tasks.existing]\nalias = "swiftdepot"\nrun = "true"\n')
+        self.assertIn("already exists", self.add(ok=False))
+        self.assertFalse(self.task.parent.exists())
