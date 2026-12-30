@@ -21,7 +21,7 @@ cd "$work"
 (
   cd "$work/Apple app"
   mise install
-  mise exec -- swiftdepot --version
+  test "$(mise exec -- swiftdepot --version)" = "swiftdepot 0.2.3"
   # Keep fixture repositories and version fingerprints out of the user's SwiftPM cache.
   export CFFIXED_USER_HOME="$work/swift-home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   mkdir -p "$CFFIXED_USER_HOME"
@@ -29,10 +29,8 @@ cd "$work"
   mise test
   SWIFTDEPOT_OFFLINE=1 mise beta
   shared=Notes.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-  for lock in Core/Package.resolved "$shared"; do
-    test -f "$lock"
-    test "$(git ls-files -o --exclude-standard -- "$lock")" = "$lock"
-  done
+  test ! -e Core/Package.resolved
+  test ! -e "$shared"
   git check-ignore -q Notes.xcodeproj/project.pbxproj
   for target in mac ios test beta; do
     test -f .build/swiftdepot/"$target"/*/workspace-state.json
@@ -70,28 +68,42 @@ SWIFT
 import DepotKit
 ' -e 's/value += 1/value += step/' Core/Sources/AppCore/Counter.swift
   export GIT_ALLOW_PROTOCOL=file
-  (
-    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$kit.insteadOf"
-    export GIT_CONFIG_VALUE_0="https://example.invalid/DepotKit.git"
-    mise resolve
-    for lock in Core/Package.resolved "$shared"; do
-      test "$(plutil -extract pins.0.state.revision raw "$lock")" = "$revision"
-    done
-    mise test
-    # Model a starter that only committed the SwiftPM lock.
-    rm "$shared"
-    mise mac-build
-  )
-  cmp Core/Package.resolved "$shared"
+  run_with_fixture() {
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$kit.insteadOf" \
+      GIT_CONFIG_VALUE_0="https://example.invalid/DepotKit.git" mise "$@"
+  }
+  run_with_fixture resolve
+  test "$(plutil -extract pins.0.state.revision raw Core/Package.resolved)" = "$revision"
+  test "$(git ls-files -o --exclude-standard -- Core/Package.resolved)" = Core/Package.resolved
+  test ! -e "$shared"
+  run_with_fixture test
+  run_with_fixture mac-build
+  test ! -e "$shared"
   # Repeat without the local Git rewrite or the original writable workspaces.
   git add .
   git -c user.name=Test -c user.email=test@example.invalid commit -qm "Test app"
   git worktree add --detach "$work/Other checkout" HEAD
   cd "$work/Other checkout"
-  rm "$shared"
   SWIFTDEPOT_OFFLINE=1 mise mac-build
   SWIFTDEPOT_OFFLINE=1 mise test
+  test ! -e "$shared"
   git diff --exit-code
+
+  # A package declared in project.yml belongs to Xcode. Only its shared
+  # lockfile should be created and visible to Git in this new checkout.
+  "$tool" new mac "$work/Direct" --name Notes
+  cd "$work/Direct"
+  sed -i '' -e '/^packages:$/a\
+  DepotKit:\
+    url: https://example.invalid/DepotKit.git\
+    exactVersion: 1.0.0
+' -e '/- package: AppCore/a\
+      - package: DepotKit
+' project.yml
+  run_with_fixture mac-build
+  test ! -e Core/Package.resolved
+  test "$(plutil -extract pins.0.state.revision raw "$shared")" = "$revision"
+  test "$(git ls-files -o --exclude-standard -- "$shared")" = "$shared"
 )
 
 "$tool" new rust "$work/greet"

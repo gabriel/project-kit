@@ -48,6 +48,8 @@ class PackageTasks(unittest.TestCase):
             tool.chmod(0o755)
         self.core = self.root / "Core/Package.resolved"
         self.core.parent.mkdir()
+        self.manifest = self.core.with_name("Package.swift")
+        self.manifest.write_text(files["Core/Package.swift"])
         self.project = self.root / "Notes.xcodeproj"
         self.project.mkdir()
         self.shared = self.project / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
@@ -73,18 +75,41 @@ class PackageTasks(unittest.TestCase):
         resolve, depot, build = self.invoke("mac", "-quiet", "build")
         self.assertEqual(resolve[:4], ["swift", "package", "--package-path", "Core"])
         self.assertEqual(resolve[-1], "resolve")
-        self.assertEqual(json.loads(self.core.read_text())["pins"], [])
-        self.assertEqual(self.shared.read_bytes(), self.core.read_bytes())
+        self.assertFalse(self.core.exists())
+        self.assertFalse(self.shared.exists())
         self.assertEqual(depot, ["swiftdepot", "--cache", self.env["SWIFTDEPOT_CACHE"],
                                  "--scratch", ".build/swiftdepot/mac", "xcode", "Notes.xcodeproj",
                                  "--scheme", "Notes"])
         self.assertEqual(build[-6:], ["-clonedSourcePackagesDirPath", str(self.root / ".build/swiftdepot/mac/graph"),
                                       "-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates",
                                       "-quiet", "build"])
+        self.assertEqual(self.invoke("mac", "-quiet", "build"), [depot, build])
         depot, test = self.invoke("test", SWIFTDEPOT_OFFLINE="1")
         self.assertEqual(depot[-3:], ["--offline", "package", "Core"])
         self.assertEqual(test, ["swift", "test", "--package-path", "Core", "--scratch-path",
                                 str(self.root / ".build/swiftdepot/test/graph"), "--force-resolved-versions"])
+
+    def test_manifest_changes_and_explicit_refresh_repeat_native_resolution(self):
+        resolve, depot, test = self.invoke("test")
+        self.assertEqual(self.invoke("test"), [depot, test])
+        self.manifest.write_text(self.manifest.read_text() + "\n// edited\n")
+        changed, _, _ = self.invoke("test")
+        self.assertEqual(changed[:4], resolve[:4])
+        refresh, = self.invoke("resolve")
+        self.assertEqual(refresh[:4], resolve[:4])
+        self.assertFalse(self.shared.exists())
+        self.assertFalse(self.core.exists())
+
+    def test_core_lock_is_used_in_place_and_never_copied_into_xcode(self):
+        self.core.write_text('{"pins":[],"version":3}')
+        before = self.core.read_bytes()
+        for offline in ("0", "1"):
+            depot, build = self.invoke("mac", "build", SWIFTDEPOT_OFFLINE=offline)
+            self.assertEqual(depot[-4:], ["xcode", "Notes.xcodeproj", "--scheme", "Notes"])
+            self.assertEqual("--offline" in depot, offline == "1")
+            self.assertEqual(build[0], "xcodebuild")
+            self.assertEqual(self.core.read_bytes(), before)
+            self.assertFalse(self.shared.exists())
 
     def test_direct_xcode_packages_require_xcode_selection_and_preserve_existing_locks(self):
         self.project_file.write_text(json.dumps({"objects": {
@@ -98,13 +123,16 @@ class PackageTasks(unittest.TestCase):
         self.assertEqual(self.invoke("ios", "build"), [depot, build])
         self.assertEqual(self.core.read_text(), "unrelated")
 
-    def test_bad_core_lock_and_offline_miss_never_trigger_resolution(self):
-        self.assertEqual(self.invoke("mac", SWIFTDEPOT_OFFLINE="1", ok=False), [])
+    def test_bad_core_lock_and_offline_miss_never_trigger_unlocked_resolution(self):
+        offline, = self.invoke("mac", SWIFTDEPOT_OFFLINE="1", FAIL_RESTORE="1", ok=False)
+        self.assertIn("--offline", offline)
+        self.assertEqual(offline[0], "swiftdepot")
         self.assertEqual(self.invoke("resolve", SWIFTDEPOT_OFFLINE="1", ok=False), [])
-        for contents in ("", "{}", '{"version":2,"pins":null}'):
-            self.core.write_text(contents)
-            self.assertEqual(self.invoke("mac", ok=False), [])
-            self.assertFalse(self.shared.exists())
+        self.core.write_text("invalid")
+        depot, = self.invoke("mac", FAIL_RESTORE="1", ok=False)
+        self.assertEqual(depot[0], "swiftdepot")
+        self.assertEqual(self.core.read_text(), "invalid")
+        self.assertFalse(self.shared.exists())
         self.core.unlink()
         self.core.symlink_to(self.project_file)
         self.assertEqual(self.invoke("mac", ok=False), [])

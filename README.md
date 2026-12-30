@@ -61,18 +61,20 @@ run `mise dev Ada` to pass an argument and use `mise test` for the Cargo tests.
 
 ## Swift packages in Apple apps
 
-New Mac, iOS and shared Apple projects use [SwiftDepot](https://github.com/gabriel/swift-depot).
+New Mac, iOS and shared Apple projects use [SwiftDepot 0.2.3](https://github.com/gabriel/swift-depot/releases/tag/v0.2.3).
 `mise install` installs the pinned CLI and verifies its checksum. Each build,
 Core test, local beta and iOS archive gets a private package directory under
 `.build/swiftdepot/`. Projects and worktrees share downloaded dependencies
 in `~/Library/Caches/swiftdepot`. Set `SWIFTDEPOT_CACHE` to change that path.
 
-Run `mise build` and `mise test` on a fresh checkout. The tasks prepare missing
-locks automatically, including when Xcode uses only the local `Core` package.
-Commit `Core/Package.resolved` and the shared `Package.resolved` inside the
-generated `.xcodeproj`. The rest of the generated project stays ignored.
-After editing dependency requirements in `Core/Package.swift` or `project.yml`,
-run `mise resolve` and review the lockfile changes before committing.
+Run `mise build` and `mise test` on a fresh checkout. The starter builds without
+a `Package.resolved` file. When only `Core` brings in remote dependencies,
+SwiftDepot can use `Core/Package.resolved` directly. A shared Xcode lockfile
+inside the generated `.xcodeproj` takes precedence for app builds.
+
+After changing dependencies in `Core/Package.swift` or `project.yml`, run
+`mise resolve`. Review and commit the lockfiles SwiftPM and Xcode produce.
+The rest of the generated Xcode project stays ignored.
 
 After an online build and test, try `SWIFTDEPOT_OFFLINE=1 mise build` or
 `SWIFTDEPOT_OFFLINE=1 mise test` with the same toolchain and dependencies.

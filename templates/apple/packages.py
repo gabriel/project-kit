@@ -1,6 +1,7 @@
 """Prepare private package directories for the generated app and its Core tests."""
 
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,43 +43,35 @@ def native_resolve(lock):
                        "-clonedSourcePackagesDirPath", Path(work) / "packages",
                        "-derivedDataPath", Path(work) / "derived", "-resolvePackageDependencies"]
         subprocess.run(command, check=True, stdout=sys.stderr)
-        if lock == APP_LOCK and not lock.exists():
-            state = Path(work) / "packages/workspace-state.json"
-            if state.is_file():
-                dependencies = json.loads(state.read_bytes())["object"]["dependencies"]
-                if any(dep["state"]["name"] != "fileSystem" for dep in dependencies):
-                    raise ValueError(f"Xcode resolved remote packages without writing {lock}.")
 
 
 def prepare(lock, refresh=False):
     if lock.is_symlink() or (lock.exists() and not lock.is_file()):
         raise ValueError(f"Expected a regular lockfile at {lock}.")
-    if not refresh and lock.exists():
+    if not refresh and (lock.exists() or OFFLINE):
         return
 
-    use_core = lock == APP_LOCK and core_only()
-    if use_core and not lock.exists():
-        # Xcode honors this package's pins without emitting a shared file.
-        # Use the same version selection for the app and its SwiftPM tests.
-        prepare(CORE_LOCK)
+    if lock == APP_LOCK and not lock.exists() and core_only():
+        # SwiftDepot can use the Core lock directly, or validate a local-only
+        # graph without any lock. Xcode owns the lock for other app graphs.
+        if not refresh:
+            prepare(CORE_LOCK)
+        return
+
+    if lock == CORE_LOCK:
+        # SwiftPM leaves no lockfile for a local-only package. Skip repeated
+        # first-use resolution while that manifest stays the same.
+        stamp = BUILD / "local-manifest"
+        digest = hashlib.sha256((CORE / "Package.swift").read_bytes()).hexdigest()
+        if not refresh and stamp.is_file() and stamp.read_text() == digest:
+            return
+        native_resolve(lock)
+        if lock.exists():
+            stamp.unlink(missing_ok=True)
+        else:
+            stamp.write_text(digest)
     else:
         native_resolve(lock)
-    if not lock.exists():
-        # The pinned SwiftDepot 0.2.2 CLI needs a physical lockfile, even
-        # when native resolution succeeds without any remote dependencies.
-        if use_core:
-            contents = CORE_LOCK.read_bytes()
-            data = json.loads(contents)
-            if (not isinstance(data, dict) or data.get("version") not in (2, 3)
-                    or not isinstance(data.get("pins"), list)):
-                raise ValueError(f"Invalid lockfile at {CORE_LOCK}.")
-        else:
-            contents = b'{"pins":[],"version":3}\n'
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=lock.parent) as stream:
-            stream.write(contents)
-            stream.flush()
-            os.link(stream.name, lock)
 
 
 def prepare_locks(*locks, refresh=False):
