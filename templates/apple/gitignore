@@ -1,6 +1,10 @@
 .build/
 .swiftpm/
-*.xcodeproj/
+*.xcodeproj/**
+!*.xcodeproj/project.xcworkspace/
+!*.xcodeproj/project.xcworkspace/xcshareddata/
+!*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+!*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 xcuserdata/
 dist/
 *.p8

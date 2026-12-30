@@ -3,10 +3,14 @@
 import json
 from pathlib import Path
 import plistlib
+import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
+
+from scaffold import apple_files
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = "org.example.notes"
@@ -157,6 +161,38 @@ class TestFlightTests(unittest.TestCase):
         self.env.pop("FAIL_UPLOAD")
         self.invoke("--upload-only")
         self.assertEqual([call[0] for call in self.calls()], ["-project", "-exportArchive", "-exportArchive"])
+
+    def test_generated_starter_restores_for_archive_but_skips_restore_on_upload_retry(self):
+        files = apple_files("Notes", BUNDLE, ["ios"])
+        tasks = tomllib.loads(files["mise.toml"])["tasks"]
+        (self.root / "scripts").mkdir()
+        for script in ("scripts/testflight.py", "scripts/packages.py"):
+            (self.root / script).write_text(files[script])
+        lock = self.root / "Notes.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        lock.parent.mkdir(parents=True)
+        lock.write_text('{"pins":[],"version":3}')
+        binary = self.root.parent / "swiftdepot"
+        binary.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+assert sys.argv[-4:] == ["xcode", "Notes.xcodeproj", "--scheme", "Notes"]
+path = Path(sys.argv[sys.argv.index("--scratch") + 1]) / "graph"
+path.mkdir(parents=True)
+print(path.resolve())
+""")
+        binary.chmod(0o755)
+        for task in ("ios-archive", "ios-upload"):
+            if task == "ios-upload":
+                binary.unlink()
+            subprocess.run(shlex.split(tasks[task]["run"]), cwd=self.root, env=self.env, check=True,
+                           capture_output=True, timeout=10)
+        archive, upload = self.calls()
+        self.assertEqual(archive[archive.index("-clonedSourcePackagesDirPath") + 1],
+                         str((self.root / ".build/swiftdepot/archive/graph").resolve()))
+        self.assertIn("-onlyUsePackageVersionsFromResolvedFile", archive)
+        self.assertIn("-skipPackageUpdates", archive)
+        self.assertEqual(upload[0], "-exportArchive")
+        self.assertNotIn("-clonedSourcePackagesDirPath", upload)
 
     def test_retry_rejects_other_apple_platforms_even_for_the_same_identifier(self):
         self.env["PLATFORM"] = "MacOSX"

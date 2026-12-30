@@ -1,0 +1,9 @@
+
+[tools."github:gabriel/swift-depot"]
+version = "0.2.2"
+checksum = "sha256:bb663882e458f3dee70ec19421ba057dd69c22a87cc41d2b42911d21b66211ad"
+
+[tasks.resolve]
+description = "Resolve changed package requirements with SwiftPM and Xcode"
+depends = ["setup"]
+run = "python3 -B scripts/packages.py resolve"

@@ -13,7 +13,7 @@ run = "open @NAME@.xcodeproj"
 
 [tasks.test]
 description = "Test the Swift package without a device or simulator"
-run = "swift test --package-path Core"
+run = "python3 -B scripts/packages.py test"
 
 [tasks.build]
 description = "Build the app without distribution credentials"

@@ -3,7 +3,7 @@
 description = "Build the Mac app with an ad hoc signature"
 depends = ["setup"]
 run = '''
-xcodebuild -quiet -project @NAME@.xcodeproj -scheme @NAME@ -configuration Debug \
+python3 -B scripts/packages.py mac -quiet -configuration Debug \
   -destination 'generic/platform=macOS' -derivedDataPath .build/mac CODE_SIGN_IDENTITY=- build
 '''
 

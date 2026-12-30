@@ -24,8 +24,9 @@ Keep the extracted files together. You'll need Python 3.11+ and mise.
 
 ## Start a project
 
-Install Git. For Apple projects, install Xcode 26 or later with the SDKs for
-your target platforms. Try a shared Mac and iOS app from any directory.
+Install Git. For the default Apple setup, use an Apple Silicon Mac with
+macOS 15 or later and Xcode with Swift 6.3 or newer and the SDKs for your
+platforms. Try a shared Mac and iOS app from any directory.
 
 ```sh
 project-kit new apple Notes --bundle-id com.example.Notes
@@ -57,6 +58,29 @@ run `mise setup` to regenerate the Xcode project. `mise dev` opens it in Xcode.
 target the Mac and iOS Simulator individually. `mise test` exercises the Swift
 package in `Core/` without launching the app. For Rust, edit `src/main.rs`,
 run `mise dev Ada` to pass an argument and use `mise test` for the Cargo tests.
+
+## Swift packages in Apple apps
+
+New Mac, iOS and shared Apple projects use [SwiftDepot](https://github.com/gabriel/swift-depot).
+`mise install` installs the pinned CLI and verifies its checksum. Each build,
+Core test, local beta and iOS archive gets a private package directory under
+`.build/swiftdepot/`. Projects and worktrees share downloaded dependencies
+in `~/Library/Caches/swiftdepot`. Set `SWIFTDEPOT_CACHE` to change that path.
+
+Run `mise build` and `mise test` on a fresh checkout. The tasks prepare missing
+locks automatically, including when Xcode uses only the local `Core` package.
+Commit `Core/Package.resolved` and the shared `Package.resolved` inside the
+generated `.xcodeproj`. The rest of the generated project stays ignored.
+After editing dependency requirements in `Core/Package.swift` or `project.yml`,
+run `mise resolve` and review the lockfile changes before committing.
+
+After an online build and test, try `SWIFTDEPOT_OFFLINE=1 mise build` or
+`SWIFTDEPOT_OFFLINE=1 mise test` with the same toolchain and dependencies.
+For a single native build, use `PROJECT_KIT_SWIFTDEPOT=0 mise build`.
+On Intel Macs or older toolchains with Xcode 26+, start with
+`project-kit new mac Notes --no-swiftdepot` to omit the SwiftDepot install.
+The same flag works for `ios` and `apple`. Existing apps and Rust starters
+keep their current package workflows.
 
 ## Mac betas
 

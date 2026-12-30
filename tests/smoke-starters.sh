@@ -2,8 +2,10 @@
 # Real native builds, without Developer ID credentials, provisioning or uploads.
 set -euo pipefail
 unset MAC_DEVELOPER_ID MAC_NOTARY_PROFILE IOS_TEAM IOS_BUILD_NUMBER CARGO_TARGET_DIR
+unset PROJECT_KIT_SWIFTDEPOT SWIFTDEPOT_OFFLINE
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+export SWIFTDEPOT_CACHE="$work/shared cache"
 
 tool="$PWD/project-kit"
 if [[ $# -gt 0 ]]; then
@@ -19,9 +21,22 @@ cd "$work"
 (
   cd "$work/Apple app"
   mise install
+  mise exec -- swiftdepot --version
+  # Keep fixture repositories and version fingerprints out of the user's SwiftPM cache.
+  export CFFIXED_USER_HOME="$work/swift-home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  mkdir -p "$CFFIXED_USER_HOME"
   mise build
   mise test
-  mise beta
+  SWIFTDEPOT_OFFLINE=1 mise beta
+  shared=Notes.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+  for lock in Core/Package.resolved "$shared"; do
+    test -f "$lock"
+    test "$(git ls-files -o --exclude-standard -- "$lock")" = "$lock"
+  done
+  git check-ignore -q Notes.xcodeproj/project.pbxproj
+  for target in mac ios test beta; do
+    test -f .build/swiftdepot/"$target"/*/workspace-state.json
+  done
   ditto -x -k dist/NotesBeta.zip "$work/extracted"
   app="$work/extracted/NotesBeta.app"
   codesign --verify --deep --strict "$app"
@@ -32,6 +47,51 @@ cd "$work"
     exit 1
   fi
   grep -q IOS_TEAM "$work/preflight.log"
+
+  # Exercise a real Git dependency from Core without relying on an external repository.
+  kit="$work/DepotKit.git"
+  git init -q --template= "$kit"
+  mkdir -p "$kit/Sources/DepotKit"
+  cat >"$kit/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "DepotKit", products: [.library(name: "DepotKit", targets: ["DepotKit"])],
+                      targets: [.target(name: "DepotKit")])
+SWIFT
+  echo 'public let step = 1' >"$kit/Sources/DepotKit/Step.swift"
+  git -C "$kit" add .
+  GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z \
+    git -C "$kit" -c user.name=Test -c user.email=test@example.invalid commit -qm "Test dependency"
+  git -C "$kit" tag 1.0.0
+  revision=$(git -C "$kit" rev-parse HEAD)
+  sed -i '' -e 's|    targets: \[$|    dependencies: [.package(url: "https://example.invalid/DepotKit.git", exact: "1.0.0")],\
+    targets: [|' -e 's/.target(name: "AppCore")/.target(name: "AppCore", dependencies: ["DepotKit"])/' Core/Package.swift
+  sed -i '' -e '1i\
+import DepotKit
+' -e 's/value += 1/value += step/' Core/Sources/AppCore/Counter.swift
+  export GIT_ALLOW_PROTOCOL=file
+  (
+    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$kit.insteadOf"
+    export GIT_CONFIG_VALUE_0="https://example.invalid/DepotKit.git"
+    mise resolve
+    for lock in Core/Package.resolved "$shared"; do
+      test "$(plutil -extract pins.0.state.revision raw "$lock")" = "$revision"
+    done
+    mise test
+    # Model a starter that only committed the SwiftPM lock.
+    rm "$shared"
+    mise mac-build
+  )
+  cmp Core/Package.resolved "$shared"
+  # Repeat without the local Git rewrite or the original writable workspaces.
+  git add .
+  git -c user.name=Test -c user.email=test@example.invalid commit -qm "Test app"
+  git worktree add --detach "$work/Other checkout" HEAD
+  cd "$work/Other checkout"
+  rm "$shared"
+  SWIFTDEPOT_OFFLINE=1 mise mac-build
+  SWIFTDEPOT_OFFLINE=1 mise test
+  git diff --exit-code
 )
 
 "$tool" new rust "$work/greet"

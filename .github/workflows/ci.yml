@@ -16,6 +16,16 @@ jobs:
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.8
+      - name: Select an Xcode with Swift 6.3 or newer for SwiftDepot
+        run: |
+          for developer in "$(xcode-select -p)" /Applications/Xcode*.app/Contents/Developer; do
+            if DEVELOPER_DIR="$developer" xcrun swift --version | grep -Eq 'Swift version (6\.([3-9]|[1-9][0-9]+)|[7-9]\.|[1-9][0-9]+\.)'; then
+              echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "Swift 6.3 or newer is required" >&2
+          exit 1
       - run: mise test
       - run: mise package
       - run: mise smoke "dist/project-kit-$(cat VERSION).tar.gz"
