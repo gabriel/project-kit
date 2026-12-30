@@ -45,7 +45,9 @@ class CommandTests(unittest.TestCase):
         result = subprocess.run([sys.executable, link, "--version"], cwd=self.root, env=self.env,
                                 text=True, capture_output=True, check=True)
         self.assertEqual(result.stdout, f"project-kit {version}\n")
-        self.assertIn("project-kit new apple", self.invoke().stdout)
+        help_text = self.invoke().stdout
+        self.assertIn("project-kit new mac-ios", help_text)
+        self.assertNotIn("project-kit new apple", help_text)
         self.assertIn("release.toml", self.invoke("beta").stderr)
         self.assertFalse((self.root / "dist").exists())
 

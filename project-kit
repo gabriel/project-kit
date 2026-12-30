@@ -41,7 +41,7 @@ def main():
         epilog="""Examples
   project-kit new mac Notes
   project-kit new ios Pocket --bundle-id org.example.Pocket
-  project-kit new apple Sketch
+  project-kit new mac-ios Sketch
   project-kit new rust note-tool
 
 Run mise build and mise test in the new directory.

@@ -28,7 +28,7 @@ Install Git. For Apple projects, install Xcode 26 or later with the SDKs for
 your target platforms. Try a shared Mac and iOS app from any directory.
 
 ```sh
-project-kit new apple Notes --bundle-id com.example.Notes
+project-kit new mac-ios Notes --bundle-id com.example.Notes
 cd Notes
 mise install
 mise build
@@ -48,7 +48,7 @@ Pick one starter and run the remaining tasks from its directory.
 | --- | --- | --- |
 | `project-kit new mac Notes` | SwiftUI Mac app | `mise beta` |
 | `project-kit new ios Pocket` | SwiftUI iPhone app | `mise testflight` |
-| `project-kit new apple Sketch` | One app targeting macOS and iOS | Both |
+| `project-kit new mac-ios Sketch` | One SwiftUI app targeting macOS and iOS | `mise beta` and `mise testflight` |
 | `project-kit new rust note-tool` | Cargo binary with a locked toolchain | `mise release` builds an optimized local binary |
 
 Use `mise tasks` to list commands. For Apple projects, edit `project.yml` and
