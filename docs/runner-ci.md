@@ -24,13 +24,13 @@ keys can stay separate.
    `notes-isolated-account`. Substitute the repository name for `notes`.
    Give every registration its own working directory. Leave the service
    stopped until the guard is installed.
-4. From a reviewed copy of macos-release, run the following command. Replace
+4. From a reviewed copy of Project Kit, run the following command. Replace
    the hostname, runner directory and repository with yours.
 
 ```sh
 ssh runner-ci@mini.local \
   'cd ~/actions-runners/actions-runner-example-notes && /usr/bin/python3 - example/notes' \
-  < "$MACOS_RELEASE_ROOT/runner_setup.py"
+  < "$PROJECT_KIT_ROOT/runner_setup.py"
 ```
 
 [The installer](../runner_setup.py) checks the account and repository, uses
@@ -60,21 +60,21 @@ signing in.
 
 Pin the reviewed commit in `mise.toml` and the workflow. Replace both
 placeholders below. To get the archive digest, run
-`curl -fsSL https://codeload.github.com/gabriel/macos-release/tar.gz/FULL_COMMIT_SHA | shasum -a 256`.
+`curl -fsSL https://codeload.github.com/gabriel/project-kit/tar.gz/FULL_COMMIT_SHA | shasum -a 256`.
 
 ```toml
 [tools]
 python = "3.12.14"
 
-[tools."http:macos-release"]
+[tools."http:project-kit"]
 version = "FULL_COMMIT_SHA"
-url = "https://codeload.github.com/gabriel/macos-release/tar.gz/{{ version }}"
+url = "https://codeload.github.com/gabriel/project-kit/tar.gz/{{ version }}"
 checksum = "sha256:ARCHIVE_SHA256"
 format = "tar.gz"
 strip_components = 1
 
 [env]
-MACOS_RELEASE_ROOT = { value = "{{ tools['macos-release'].path }}", tools = true }
+PROJECT_KIT_ROOT = { value = "{{ tools['project-kit']?.path | default(value='') }}", tools = true }
 ```
 
 A project that only needs remote tests can use a `release.toml` with just
@@ -103,7 +103,7 @@ permissions:
   contents: read
 jobs:
   macos:
-    uses: gabriel/macos-release/.github/workflows/runner-ci.yml@FULL_COMMIT_SHA
+    uses: gabriel/project-kit/.github/workflows/runner-ci.yml@FULL_COMMIT_SHA
     with:
       repository: example/notes
       app: Notes
@@ -116,7 +116,7 @@ tasks. Define them alongside the local test command in `mise.toml`.
 ```toml
 [tasks.test]
 tools = { gh = "2.103.3" }
-run = '"$MACOS_RELEASE_ROOT/macos-release" test'
+run = '"$PROJECT_KIT_ROOT/project-kit" test'
 
 [tasks.ci-build]
 run = "scripts/ci-build.sh"
@@ -126,8 +126,9 @@ run = "scripts/ci-test.sh"
 ```
 
 - `ci-build` runs on both kinds of Mac. Compile the app and its test host,
-  sign Debug builds and run non-graphical checks. Use `MACOS_RELEASE_RUNNER`
+  sign Debug builds and run non-graphical checks. Use `PROJECT_KIT_RUNNER`
   (`self-hosted` or `github-hosted`) to scope hardware-dependent checks.
+  The workflow also sets `MACOS_RELEASE_RUNNER` for existing scripts.
 - `ci-test` runs only on the mini under the account-wide lock. Launch and
   quit the app, run its tests and propagate failures. Take any checkout
   locks inside this task. Leave the shared lock file in place.
@@ -146,7 +147,7 @@ new one and checks the commit, runner labels and GUI step. The monitor refreshes
 once a minute. If GitHub interrupts it, the command checks the same run and
 can resume once. A rate-limited read waits for GitHub's retry time before a
 single retry. Dispatch requests are never replayed. The command refuses to
-dispatch recursively in Actions. For custom workflows, `macos-release test
+dispatch recursively in Actions. For custom workflows, `project-kit test
 --help` lists overrides for the workflow, detached default branch,
 repository-specific label and required step name.
 
@@ -161,7 +162,7 @@ policy and job-start hook control which jobs can start.
 
 ```yaml
 steps:
-  - uses: gabriel/macos-release/runner-ci@FULL_COMMIT_SHA
+  - uses: gabriel/project-kit/runner-ci@FULL_COMMIT_SHA
   - uses: actions/checkout@v5
     with:
       persist-credentials: false
@@ -179,7 +180,7 @@ nesting calls because the lock is exclusive. Keep compilation outside the lock.
 
 ## Optional stable Debug app
 
-Use `macos-release debug-identity` when signing both the app and test host.
+Use `project-kit debug-identity` when signing both the app and test host.
 Give them the same Debug identifier, by default `org.example.Notes.debug`.
 Before signing the ordinary app, embed the output of `debug-app data-id` in
 its `NotesDataIdentifier` Info.plist key. Use this value to partition local
@@ -187,7 +188,7 @@ data by checkout. `debug-app --bundle-id ID --data-key KEY` supports apps
 with existing conventions.
 
 ```sh
-tool="$MACOS_RELEASE_ROOT/macos-release"
+tool="$PROJECT_KIT_ROOT/project-kit"
 app=dist/Notes.app
 plutil -insert NotesDataIdentifier -string "$("$tool" debug-app data-id)" "$app/Contents/Info.plist"
 # Sign the nested code and the app here.
@@ -205,7 +206,7 @@ bundles. Supply your existing Xcode project, scheme, destination and derived
 data arguments when invoking `test-without-building`.
 
 ```sh
-tool="$MACOS_RELEASE_ROOT/macos-release"
+tool="$PROJECT_KIT_ROOT/project-kit"
 debug_app=$("$tool" debug-app path)
 "$tool" debug-app smoke
 "$tool" debug-app test "$signed_test_host" xcodebuild "${xcode_args[@]}" \

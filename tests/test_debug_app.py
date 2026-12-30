@@ -77,7 +77,7 @@ class DebugSessionTests(unittest.TestCase):
 
     def test_cli_only_needs_app_settings_and_preserves_command_arguments_and_status(self):
         root = self.app.parent.parent
-        cli = Path(__file__).resolve().parents[1] / "macos-release"
+        cli = Path(__file__).resolve().parents[1] / "project-kit"
         (root / "release.toml").write_text('name = "Sketch Pad"\nprefix = "PAD"\nbundle_id = "org.example.Sketch"\n')
         path = root / "Library/Developer/Sketch Pad/Debug/Sketch Pad.app"
         command = 'test -d "$1/Contents/PlugIns" && test "$2" = "-test argument" && exit 23'

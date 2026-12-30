@@ -38,7 +38,8 @@ class SigningIdentityTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "APP_CODE_SIGN_IDENTITY"):
             debug_identity("APP")
         for directory, identity, expected in (
-            ("macos-release", second.lower(), second),
+            ("macos-release", self.development, self.development),
+            ("project-kit", second.lower(), second),
             ("app", "Apple Development: Example (ONE)", self.development),
         ):
             path = self.config / directory / "debug-signing-identity"

@@ -1,0 +1,23 @@
+[tools]
+python = "3.12.14"
+
+[tasks.new]
+description = "Create a Mac, iOS, multiplatform Apple or Rust project"
+raw_args = true
+run = "./project-kit new"
+
+[tasks.add]
+description = "Add a distribution task to an existing app"
+raw_args = true
+run = "./project-kit add"
+
+[tasks.test]
+description = "Check Project Kit without signing or publishing"
+run = [
+  "python3 -B -m unittest discover -s tests",
+  "swiftc -suppress-warnings -typecheck release-keychain.swift",
+]
+
+[tasks.smoke]
+description = "Build and test generated Apple and Rust projects locally"
+run = "bash tests/smoke-starters.sh"

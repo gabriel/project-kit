@@ -6,6 +6,17 @@ dispatch requests a fresh `make beta`, even for a previously handled SHA.
 Rerunning a successful request does not request another release. An app may
 decide it has no changes to ship.
 
+For an app with a configured publishing task, keep the host entry point
+and delegate to mise from the app's Makefile. Verify that `mise beta` runs
+the intended publisher before enabling automatic requests. A fresh Mac
+starter only creates a ZIP.
+
+```make
+.PHONY: beta
+beta:
+	@mise run beta
+```
+
 Automatic requests come from `workflow_run` after successful main pushes.
 For projects with multiple path-filtered workflows each completion can send
 a request. The host requires at least one configured push workflow and every

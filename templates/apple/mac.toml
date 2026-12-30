@@ -1,0 +1,13 @@
+
+[tasks.mac-build]
+description = "Build the Mac app with an ad hoc signature"
+depends = ["setup"]
+run = '''
+xcodebuild -quiet -project @NAME@.xcodeproj -scheme @NAME@ -configuration Debug \
+  -destination 'generic/platform=macOS' -derivedDataPath .build/mac CODE_SIGN_IDENTITY=- build
+'''
+
+[tasks.beta]
+description = "Package a Mac beta, or publish with the configured release.toml workflow"
+depends = ["setup"]
+run = "bash scripts/beta.sh"

@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Project Kit creates and manages Mac apps, iOS apps and Rust tools."""
+
+import argparse
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+if sys.version_info < (3, 11):
+    # macOS ships an older interpreter. Don't evaluate the caller's mise
+    # configuration when bootstrapping from an arbitrary working directory.
+    if shutil.which("mise"):
+        os.execvp("mise", ["mise", "--no-config", "exec", "python@3.12.14", "--", "python3", *sys.argv])
+    sys.exit("Project Kit needs Python 3.11 or later, or mise.")
+
+sys.dont_write_bytecode = True
+
+import tomllib
+
+from apple import keychain, sign_sparkle
+from debug import debug_identity
+import debug_app
+import runner_ci
+import scaffold
+import testflight
+import github_release as github
+from project import Project, require
+from rolling import RollingRelease
+from signed import SignedRelease
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    scaffold.add_commands(commands)
+    testflight.add_arguments(commands.add_parser("testflight", help="Archive and upload an internal iOS build"))
+    for action, description in (
+        ("beta", "Build and publish a Mac beta using release.toml"),
+        ("release", "Prepare a signed Mac release"),
+        ("publish", "Publish a prepared Mac release"),
+    ):
+        command = commands.add_parser(action, help=description)
+        command.add_argument("version", nargs="?")
+        command.add_argument("build", type=int, nargs="?")
+    for action in ("staging", "promote", "check-release-credentials", "check-github", "debug-identity", "distribution-env"):
+        commands.add_parser(action)
+    framework = commands.add_parser("sign-sparkle")
+    framework.add_argument("app")
+    framework.add_argument("options", nargs=argparse.REMAINDER)
+    commands.add_parser("keychain").add_argument("arguments", nargs="+")
+    commands.add_parser("archive").add_argument("edition", choices=["webkit", "chromium", "beta"])
+    commands.add_parser("appcast").add_argument("channel", choices=["beta", "staging", "release"])
+    runner_ci.add_commands(commands)
+    debug_app.add_commands(commands)
+    args = parser.parse_args()
+    if args.action == "new":
+        return scaffold.create(args)
+    if args.action == "add":
+        return scaffold.add(args)
+    if args.action == "testflight":
+        return testflight.upload(args)
+    if args.action == "keychain":
+        return keychain(*args.arguments)
+    if args.action == "sign-sparkle":
+        return sign_sparkle(args.app, args.options)
+    if args.action in ("debug-identity", "debug-app", "test"):
+        # Debugging and CI do not require a distribution identity or a feed.
+        with open("release.toml", "rb") as file:
+            settings = tomllib.load(file)
+        if args.action == "test":
+            return runner_ci.test(settings["repo"], args)
+        if args.action == "debug-app":
+            return debug_app.execute(settings, args)
+        return print(debug_identity(settings["prefix"]))
+    project = Project.load()
+    if args.action == "distribution-env":
+        version = project.env("VERSION") or project.base_version()
+        build = project.env("BUILD_NUMBER") or project.build_floor()
+        for key, value in project.distribution_env(version, build).items():
+            print(f"{key}={value}")
+        return
+    if args.action == "check-github":
+        return github.retry_github(github.check_access, project.repo)
+    if project.workflow == "signed":
+        require(args.action in ("beta", "release", "publish", "check-release-credentials"),
+                "Use beta, release or publish with the signed feed workflow.")
+        return SignedRelease(project).execute(args)
+    workflow = RollingRelease(project)
+    if args.action == "archive":
+        return workflow.archive(args.edition)
+    if args.action == "appcast":
+        return workflow.prepare(args.channel)
+    if args.action == "publish":
+        require(args.version in ("beta", "staging", "release") and args.build is None,
+                "Publish a prepared beta, staging or release update.")
+        channel = args.version
+    else:
+        require(args.action != "release" and getattr(args, "version", None) is None,
+                "Use beta, staging or promote without arguments.")
+        channel = "release" if args.action == "promote" else args.action
+    try:
+        if args.action == "publish":
+            workflow.publish(channel)
+        else:
+            workflow.start(channel)
+    except github.GitHubUnavailable as error:
+        raise RuntimeError(f"{error}\nKeep dist/ intact. For a prepared update retry with "
+                           f"mise publish-{channel} when GitHub is available.") from error
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, ValueError, RuntimeError, plistlib.InvalidFileException,
+            ET.ParseError, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"error: {error}") from error

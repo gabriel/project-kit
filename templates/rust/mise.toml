@@ -1,0 +1,20 @@
+[tools]
+rust = "1.100.0"
+
+[tasks.setup]
+description = "Fetch the locked dependencies"
+run = "cargo fetch --locked"
+
+[tasks.build]
+run = "cargo build --locked"
+
+[tasks.dev]
+raw_args = true
+run = "cargo run --locked --"
+
+[tasks.test]
+run = "cargo test --locked"
+
+[tasks.release]
+description = "Build the optimized CLI locally"
+run = "cargo build --locked --release"

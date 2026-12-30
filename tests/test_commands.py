@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 
-CLI = Path(__file__).resolve().parents[1] / "macos-release"
+CLI = Path(__file__).resolve().parents[1] / "project-kit"
 CONFIG = """
 name = "Sample"
 prefix = "SAMPLE"
@@ -44,6 +44,11 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(settings["SAMPLE_SPARKLE_PUBLIC_ED_KEY"], "test-key")
         self.assertEqual(settings["SAMPLE_VERSION"], "1.2.3")
         self.assertEqual(self.invoke("debug-identity").stdout, "-\n")
+
+    def test_legacy_entry_point_preserves_the_callers_checkout(self):
+        result = subprocess.run([sys.executable, CLI.with_name("macos-release"), "distribution-env"],
+                                cwd=self.root, env=self.env, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout, self.invoke("distribution-env").stdout)
 
     def test_ci_can_choose_adhoc_for_debug_only(self):
         self.config.write_text(CONFIG + 'workflow = "rolling"\n')

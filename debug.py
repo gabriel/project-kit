@@ -14,7 +14,7 @@ def debug_identity(prefix):
     if selected == "-" or (not selected and os.getenv("CI") == "true"):
         return "-"
     config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
-    for directory in (prefix.lower(), "macos-release"):
+    for directory in (prefix.lower(), "project-kit", "macos-release"):
         path = config / directory / "debug-signing-identity"
         if not selected and path.is_file():
             selected = path.read_text().strip()

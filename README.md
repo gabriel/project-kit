@@ -1,122 +1,119 @@
-# macos-release
+# Project Kit
 
-Shared macOS app testing and release commands for [Hancho](https://github.com/gabriel/hancho)
-and [Fritz](https://github.com/gabriel/fritz). The app owns compilation, bundle
-contents, entitlements, artwork and the website. This tool owns release selection,
-Apple and Sparkle credential checks, notarization, DMGs, feed generation,
-publication to GitHub Releases and Cloudflare R2, and live verification.
+Start a Mac app, an iOS app, a shared SwiftUI app or a Rust CLI from one
+command. Each project gets editable source, a test, a local Git repository
+and its own [mise](https://mise.jdx.dev/) tasks. Build it on another machine
+without keeping a copy of the generator around.
 
-## Run and test on a Mac mini
+## Start a project
 
-Use the [runner-ci setup guide](docs/runner-ci.md) to give another app a
-repository-scoped runner, a reusable GitHub Actions workflow and a
-`macos-release test` command. The command joins or starts CI for the pushed
-commit and verifies that the GUI tests ran. Apps share the Mac mini’s
-graphical session lock. The optional `debug-app` commands coordinate a stable
-signed launch path across worktrees. These features work without release
-credentials or a publishing configuration.
+Install Git and mise. Apple projects also need Xcode 26 or later with the
+SDKs for your target platforms. From a directory where you keep projects,
+try a shared Mac and iOS app.
 
-## Automatic betas
-
-The [Beta workflow](docs/host-beta.md) requests `make beta` from the host
-after trusted main CI succeeds or on manual dispatch. Publishing runs on the signing
-Mac, with a separate clone and credentials outside the shared CI guest.
-
-## Use from a checkout
-
-Pin this repository by full commit and archive SHA-256 using mise's HTTP backend.
-Set `MACOS_RELEASE_ROOT` to the extracted directory and run
-`"$MACOS_RELEASE_ROOT/macos-release"` in the **app checkout**. Hold the app’s build
-lock for packaging and release commands. Start remote tests outside that lock.
-Use Python 3.12, macOS with Xcode, GitHub CLI, Node/npm and a locked
-`website/` project with Wrangler. The shared tool installs hash-pinned DMG build
-dependencies into a separate virtual environment. Never run a moving branch
-with access to release credentials.
-
-For example, a project's `release.toml` can use the following shape.
-
-```toml
-workflow = "signed"
-name = "Example"
-prefix = "EXAMPLE"
-bundle_id = "org.example.App"
-repo = "example/app"
-domain = "https://example.org"
-bucket = "example-updates"
-identity = "Developer ID Application: Example (TEAMID)"
-account = "example"
-public_key = "REPLACE_WITH_EXISTING_SPARKLE_PUBLIC_KEY"
-credentials_dir = "~/Library/Application Support/Release"
-marker = "example-enabled"
-setup = ["scripts/build-app.sh", "--setup"]
-build = ["scripts/build-app.sh", "--distribution"]
-version = "1.0.0"
-channel_key = "ExampleUpdateChannel"
+```sh
+git clone https://github.com/gabriel/project-kit.git
+./project-kit/project-kit new apple Notes --bundle-id com.example.Notes
+cd Notes
+mise install
+mise build
+mise test
+mise dev
 ```
 
-Omit `version` to read `package.version` from Cargo.toml. Set `build_project` to
-an XcodeGen project path for a rolling workflow's source build floor. The
-wrapper supplies `EXAMPLE_DERIVED_DATA` with Sparkle 2 tools under
-`SourcePackages/artifacts/sparkle/Sparkle/bin`. Use `distribution-env` to inspect
-the public build settings. The build command receives those settings plus
-`EXAMPLE_CHANNEL` and `CONFIGURATION` and must stage `dist/Example.app`.
-Use `sign-sparkle APP --sign IDENTITY [codesign options]` before signing the
-outer app. Supply a dmgbuild layout at `scripts/dmg-settings.py` that uses
-`defines["app"]`. Optional `background_svg` requires rsvg-convert and supplies
-`defines["background"]`.
+Use your registered bundle ID for distribution. Omit `--bundle-id` for a
+local experiment. The destination must be new or empty. To keep a different
+directory name, pass `--name Notes`. Project Kit initializes `main` locally
+and leaves committing, creating a remote and publishing to you.
 
-## Release commands
+From the Project Kit checkout, `mise new` is shorthand for `./project-kit new`.
+Pick one starter and run the remaining tasks from its directory.
 
-**An unqualified `beta` builds and publishes immediately.** Run
-`check-release-credentials` to check signing without publishing, or
-`check-github` to check repository access alone. Credentials stay in the
-Keychain. A project can opt into a dedicated keychain via its own marker file
-in `credentials_dir` or an absolute `EXAMPLE_RELEASE_CREDENTIALS_DIR`. Each app
-needs its own Sparkle account and matching public key. Keep the directory
-owner-only and protect it as private signing material. The `keychain` command
-provides `init`, `import-sparkle` (existing export on stdin), and `unlock`.
+| Create | What you get | Distribution |
+| --- | --- | --- |
+| `mise new mac ../Notes` | SwiftUI Mac app | `mise beta` |
+| `mise new ios ../Pocket` | SwiftUI iPhone app | `mise testflight` |
+| `mise new apple ../Sketch` | One app targeting macOS and iOS | Both |
+| `mise new rust ../note-tool` | Cargo binary with a locked toolchain | `mise release` builds an optimized local binary |
 
-| Workflow | Commands and contract |
-| --- | --- |
-| `signed` | Release the clean tip of origin/main on Apple silicon. `beta VERSION BUILD` or `release VERSION BUILD` prepares and verifies only. Supply `docs/releases/VERSION.md`. `publish VERSION BUILD` verifies the same work directory again, publishes to GitHub and then R2, and checks the public channel redirect. |
-| `rolling` | `beta`, `staging` or `promote` select versions across source, appcasts and local artifacts. Beta and promotion also include GitHub metadata. `publish beta\|staging\|release` retries a prepared update. `archive webkit\|chromium\|beta` packages a staged app. `appcast CHANNEL` prepares the feed. |
+Use `mise tasks` to list commands. For Apple projects, edit `project.yml` and
+run `mise setup` to regenerate the Xcode project. `mise dev` opens it in Xcode.
+`mise build` builds each selected platform. `mise mac-build` and `mise ios-build`
+target the Mac and iOS Simulator individually. `mise test` exercises the Swift
+package in `Core/` without launching the app. For Rust, edit `src/main.rs`,
+run `mise dev Ada` to pass an argument and use `mise test` for the Cargo tests.
 
-The signed workflow preserves the exact signed feed and keeps resumable
-notarization receipts under `dist/releases/VERSION/work`. The app must require
-signed feeds and bundle identifiers. The rolling workflow supports feeds with
-signed enclosures and merges channel history in `dist/updates`. The build writes
-`dist/release-source.json` with string fields `version`, `build`, and `commit`.
-The optional `standalone_beta = true` adds a separate Beta installer on GitHub
-and requires `CONFIGURATION=beta` and `dist/beta-release-source.json`. Chromium
-uses `dist/chromium-release-source.json`. Neither alternate app enters the
-in-place feed. Rolling publication deploys the Worker and verifies R2 before
-GitHub. Staging skips GitHub.
+## Mac betas
 
-## Development identity
+In a fresh Mac project, `mise beta` produces `dist/NotesBeta.zip` with a
+separate `.beta` bundle identifier. The default ad hoc signature is for
+local testing. To distribute a notarized ZIP, set both `MAC_DEVELOPER_ID`
+(the full Developer ID Application identity) and `MAC_NOTARY_PROFILE`
+(a notarytool Keychain profile). The task signs, submits to Apple, staples
+and validates the ticket before packaging. You decide where to share the ZIP.
 
-Use `debug-identity` for debug builds only. It selects a single valid Apple
-Development certificate by fingerprint. To choose explicitly, set
-`EXAMPLE_CODE_SIGN_IDENTITY` or put one exact name or fingerprint on one line in
-`~/.config/example/debug-signing-identity` or the shared
-`~/.config/macos-release/debug-signing-identity`, in that order. The directory
-respects `XDG_CONFIG_HOME`. Ambiguous or invalid selections fail. Use `-` for
-ad hoc signing. CI defaults to ad hoc, as do developer Macs without an Apple
-Development certificate, with a warning in the latter case.
+**Adding a configured `release.toml` changes `mise beta` to build and publish
+immediately** through the signed or rolling Mac workflow. Set up the
+[app build wrapper, signing and publishing services](docs/mac-releases.md)
+and pin Project Kit first. For a signed feed, `mise beta VERSION BUILD`
+prepares the release without publishing.
 
-Give each debug app and credential-reading helper a stable identifier distinct
-from the distributed version. Keep checkout hashes in storage paths, separate
-from code identity. Route debug configuration and Keychain services to their own
-namespaces. Apple documents how [designated requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
-identify rebuilt apps and how [Keychain access controls](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
-work. The first access can still prompt. Changing identities, using ad hoc
-signatures, or asking for a different resource can prompt again. This does
-not grant permissions, change privacy settings, or sandbox untrusted checkouts.
+## iOS TestFlight
 
-## Verification
+Create an [App Store Connect app record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
+for the release bundle ID and sign into the team in Xcode. Customize the
+starter icon in `AppIcon.icon`. Use an unused positive build number.
 
-Run `python3 -B -m unittest discover -s tests` and
-`swiftc -suppress-warnings -typecheck release-keychain.swift`. Tests use
-temporary fixtures without real signing keys or publication. The application
-repositories test their pinned tool and staged bundles in their own CI.
+```sh
+export IOS_TEAM=ABCDE12345
+export IOS_BUILD_NUMBER=17
+mise testflight
+```
 
-Derived from the AGPL-3.0 release tooling in Hancho and Fritz. See [LICENSE](LICENSE).
+This archives for an iOS device and **uploads an internal-only build**.
+For automated signing, set `IOS_API_KEY_PATH`, `IOS_API_KEY_ID` and
+`IOS_API_ISSUER_ID` together. Keep the private key outside the checkout.
+Mac signing, Sparkle and website settings are independent of TestFlight.
+
+Use `mise ios-archive` to stop before uploading. Project Kit checks the
+signature metadata, team, bundle ID and build number before export. An
+archive in `dist/ios/BUNDLE_ID/BUILD.xcarchive` is never silently replaced.
+If upload fails, [check App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)
+before running `mise ios-upload` with the same settings. After processing,
+[assign the build to internal testers](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
+
+## Add tasks to an existing app
+
+From Project Kit, use `mise add` to install a file task in a trusted app
+checkout. The command checks for conflicting tasks and aliases, then writes
+an executable under `mise-tasks/`. Your existing `mise.toml` stays intact.
+Review and commit the new file with your app.
+
+```sh
+mise add mac ../Notes --wrapper scripts/with-build.sh
+mise add ios ../Pocket --project app/Pocket.xcodeproj --scheme Pocket --bundle-id org.example.Pocket
+```
+
+- Mac apps need a [release.toml](docs/mac-releases.md#use-from-a-checkout).
+  Omit `--wrapper` if the project already supplies its build lock and settings.
+- For iOS you can substitute `--workspace` for `--project`. The generated task
+  accepts `--archive-only` or `--upload-only`. If you already have
+  `mise ios-archive` and `mise ios-upload`, use `mise add ios ../Pocket` with
+  no other flags. It runs the app's own tasks in order, keeping their signing
+  and distribution settings. A failed archive stops the upload.
+- For shared commands, [pin the tool by commit and checksum](docs/runner-ci.md#connect-the-app)
+  and set `PROJECT_KIT_ROOT` in the app. For local testing, the tasks can
+  also find `project-kit` on `PATH`. The Mac task recognizes older
+  `MACOS_RELEASE_ROOT` pins. Keep release credentials away from moving branches.
+
+## Project Kit development
+
+Run `mise test` for the Python suite and Swift type check. Run `mise smoke`
+on a Mac to generate temporary Apple and Rust projects, compile both, run
+their tests and verify the locally signed beta. Neither command uploads an app.
+
+Project Kit builds on [macos-release](https://github.com/gabriel/macos-release),
+which remains available at its original URL for existing consumers. New
+integrations can use the [Mac mini runner](docs/runner-ci.md) and
+[host beta publisher](docs/host-beta.md) from this repository. Derived from
+the AGPL-3.0 tooling in Hancho and Fritz. See [LICENSE](LICENSE).
