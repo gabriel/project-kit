@@ -1,0 +1,10 @@
+.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+dist/
+*.p8
+*.p12
+*.mobileprovision
+.DS_Store
+mise.local.toml

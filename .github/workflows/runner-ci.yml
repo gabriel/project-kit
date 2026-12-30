@@ -30,7 +30,7 @@ permissions:
 
 # Replace stale queued runs, but let the active job restore the Debug app.
 concurrency:
-  group: macos-release-${{ github.workflow }}-${{ github.ref }}
+  group: project-kit-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -54,7 +54,7 @@ jobs:
       - name: Check the runner-ci graphical login and prepare build storage
         if: runner.environment == 'self-hosted'
         # A local action path in a called workflow would point to the caller's checkout.
-        uses: gabriel/macos-release/runner-ci@7daab1f21ad53f0284652759082691ed579613ad
+        uses: gabriel/project-kit/runner-ci@7daab1f21ad53f0284652759082691ed579613ad
         with:
           app: ${{ inputs.app }}
       - name: Validate the snapshot directory
@@ -71,6 +71,8 @@ jobs:
           cache: ${{ runner.environment != 'self-hosted' }}
       - name: Build the app and compile its tests
         env:
+          PROJECT_KIT_RUNNER: ${{ runner.environment }}
+          # Keep the existing app build scripts working during migration.
           MACOS_RELEASE_RUNNER: ${{ runner.environment }}
         run: mise ci-build
       - name: Run macOS app tests

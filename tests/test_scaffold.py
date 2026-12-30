@@ -1,0 +1,183 @@
+"""Exercise creation and adoption from a caller's working directory."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / "project-kit"
+
+
+class ScaffoldTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="project kit ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.env = dict(os.environ, MISE_NO_UPDATE_CHECK="1")
+        for key in ("MAC_DEVELOPER_ID", "MAC_NOTARY_PROFILE", "MACOS_RELEASE_ROOT", "PROJECT_KIT_ROOT"):
+            self.env.pop(key, None)
+
+    def invoke(self, *args, ok=True):
+        result = subprocess.run([sys.executable, CLI, *args], cwd=self.root, env=self.env,
+                                text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode == 0, ok, result.stderr or result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+        return result
+
+    def test_standalone_projects_have_only_their_platform_tasks(self):
+        for kind, extra in (
+            ("mac", {"mac-build", "beta"}),
+            ("ios", {"ios-build", "testflight", "ios-archive", "ios-upload"}),
+            ("apple", {"mac-build", "beta", "ios-build", "testflight", "ios-archive", "ios-upload"}),
+            ("rust", {"release"}),
+        ):
+            with self.subTest(kind=kind):
+                root = self.root / f"My {kind} checkout"
+                name = "my_cli" if kind == "rust" else "Fancy-App"
+                options = [] if kind == "rust" else ["--bundle-id", "dev.sample.app"]
+                self.invoke("new", kind, root, "--name", name, *options)
+                self.assertTrue((root / ".git/HEAD").read_text().endswith("refs/heads/main\n"))
+                config = tomllib.loads((root / "mise.toml").read_text())
+                self.assertSetEqual(set(config["tasks"]), {"setup", "dev", "build", "test"} | extra)
+                self.assertFalse((root / "release.toml").exists())
+                self.assertEqual((root / "scripts/beta.sh").exists(), "beta" in extra)
+                self.assertEqual((root / "scripts/testflight.py").exists(), "testflight" in extra)
+                if kind == "rust":
+                    self.assertEqual(tomllib.loads((root / "Cargo.toml").read_text())["package"]["name"], name)
+                    self.assertNotIn("python", config["tools"])
+                    self.assertFalse((root / "project.yml").exists())
+                else:
+                    self.assertIn('PRODUCT_BUNDLE_IDENTIFIER: "dev.sample.app"', (root / "project.yml").read_text())
+                    self.assertTrue((root / "AppIcon.icon/Assets/Plus.svg").is_file())
+                    self.assertEqual(set(config["tasks"]["build"]["depends"]), extra & {"mac-build", "ios-build"})
+                for path in root.rglob("*"):
+                    if path.is_file() and ".git" not in path.parts:
+                        contents = path.read_text()
+                        self.assertNotIn(str(ROOT), contents)
+                        self.assertNotRegex(contents, r"@[A-Z_]+@")
+
+    def test_rejects_overwrites_and_unsafe_names_before_writing(self):
+        existing = self.root / "Notes"
+        existing.mkdir()
+        (existing / "mine").write_text("preserve")
+        self.invoke("new", "mac", existing, ok=False)
+        self.assertEqual(list(existing.iterdir()), [existing / "mine"])
+        self.assertEqual((existing / "mine").read_text(), "preserve")
+        for args in (("mac", "Unsafe", "--name", "Input;touch file"), ("ios", "Unsafe", "--bundle-id", "../bad"),
+                     ("rust", "Unsafe", "--bundle-id", "com.example.App"), ("rust", "Unsafe", "--name", "-"),
+                     ("rust", "Unsafe", "--name", "build")):
+            self.invoke("new", *args, ok=False)
+            self.assertFalse((self.root / "Unsafe").exists())
+        target = self.root / "Target"
+        target.mkdir()
+        (self.root / "Link").symlink_to(target)
+        self.invoke("new", "mac", "Link", ok=False)
+        self.assertFalse(list(target.iterdir()))
+
+    def tool(self, name, script):
+        path = self.root / "fake tools" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("#!/bin/sh\nset -eu\n" + script)
+        path.chmod(0o755)
+        return path
+
+    def test_starter_beta_delegates_explicit_version_and_build_to_configured_release(self):
+        self.invoke("new", "mac", "Notes")
+        app = self.root / "Notes"
+        self.tool("project-kit", 'printf "%s\\n" "$@" > calls')
+        env = dict(self.env, PROJECT_KIT_ROOT=str(self.root / "fake tools"), PATH="/nonexistent")
+        command = ["/bin/bash", "scripts/beta.sh", "1.0.0-beta.1", "2"]
+        denied = subprocess.run(command, cwd=app, env=env, capture_output=True, text=True)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn("release.toml", denied.stderr)
+        (app / "release.toml").write_text('workflow = "signed"\n')
+        subprocess.run(command, cwd=app, env=env, check=True)
+        self.assertEqual((app / "calls").read_text().splitlines(), ["beta", "1.0.0-beta.1", "2"])
+
+    def test_mac_beta_never_downgrades_partial_or_failed_signing_to_local_only(self):
+        self.invoke("new", "mac", "Notes")
+        app = self.root / "Notes"
+        env = dict(self.env, MAC_DEVELOPER_ID="Developer ID Application: Example",
+                   PATH=f"{self.root}/fake tools:/bin:/usr/bin")
+        for name in ("codesign", "xcodebuild", "ditto", "xcrun"):
+            self.tool(name, 'echo "${0##*/} $*" >> log\n'
+                            'if [ "$1" = "notarytool" ]; then exit 17; fi\n')
+        command = ["/bin/bash", "scripts/beta.sh"]
+        partial = subprocess.run(command, cwd=app, env=env, capture_output=True, text=True)
+        self.assertNotEqual(partial.returncode, 0)
+        self.assertIn("MAC_NOTARY_PROFILE", partial.stderr)
+        self.assertFalse((app / "log").exists())
+        failed = subprocess.run(command, cwd=app, env=dict(env, MAC_NOTARY_PROFILE="example"))
+        self.assertEqual(failed.returncode, 17)
+        calls = (app / "log").read_text()
+        self.assertIn("--options runtime --timestamp --sign Developer ID Application: Example", calls)
+        self.assertIn("xcrun notarytool submit", calls)
+        self.assertNotIn("stapler", calls)
+        self.assertFalse(list((app / "dist").iterdir()))
+
+    @unittest.skipUnless(shutil.which("mise"), "requires mise")
+    def test_existing_mac_preserves_wrapper_arguments_and_mise_configuration(self):
+        config = self.root / "mise.toml"
+        original = '[tasks]\nbuild = "echo build"\n'
+        config.write_text(original)
+        self.invoke("add", "mac", ok=False)
+        (self.root / "release.toml").write_text('workflow = "rolling"\n')
+        wrapper = self.tool("lock build", 'echo wrapper > calls\nexec "$@"')
+        tool = self.tool("project-kit", 'printf "%s\\n" "$@" >> calls')
+        self.env["PROJECT_KIT_ROOT"] = str(tool.parent)
+        self.invoke("add", "mac", "--wrapper", wrapper.relative_to(self.root))
+        subprocess.run(["mise", "beta", "1.0.0-beta.1", "7"], cwd=self.root, env=self.env, check=True, timeout=20)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), ["wrapper", "beta", "1.0.0-beta.1", "7"])
+        self.assertEqual(config.read_text(), original)
+        task = self.root / "mise-tasks/beta"
+        before = task.read_bytes()
+        self.invoke("add", "mac", ok=False)
+        self.assertEqual(task.read_bytes(), before)
+
+    @unittest.skipUnless(shutil.which("mise"), "requires mise")
+    def test_existing_ios_tasks_run_in_order_and_never_upload_after_archive_failure(self):
+        config = self.root / "mise.toml"
+        config.write_text('[tasks]\nios-archive = \'echo archive >> log; test -f ready\'\n'
+                          'ios-upload = "echo upload >> log"\n')
+        self.invoke("add", "ios")
+        result = subprocess.run(["mise", "testflight"], cwd=self.root, env=self.env, capture_output=True, timeout=20)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / "log").read_text(), "archive\n")
+        (self.root / "ready").touch()
+        subprocess.run(["mise", "testflight"], cwd=self.root, env=self.env, check=True, timeout=20)
+        self.assertEqual((self.root / "log").read_text(), "archive\narchive\nupload\n")
+
+    @unittest.skipUnless(shutil.which("mise"), "requires mise")
+    def test_add_does_not_use_another_projects_tasks_or_leave_an_undiscoverable_task(self):
+        (self.root / "mise.toml").write_text('[tasks]\nios-archive = "true"\nios-upload = "true"\n')
+        child = self.root / "Child"
+        child.mkdir()
+        self.invoke("add", "ios", child, ok=False)
+        self.assertFalse((child / "mise-tasks/testflight").exists())
+        self.env["MISE_TRUSTED_CONFIG_PATHS"] = str(child.resolve())
+        (child / "mise.toml").write_text('[task_config]\nincludes = ["custom"]\n')
+        (child / "release.toml").touch()
+        result = self.invoke("add", "mac", child, ok=False)
+        self.assertIn("task_config.includes", result.stderr)
+        self.assertFalse((child / "mise-tasks/beta").exists())
+
+    @unittest.skipUnless(shutil.which("mise"), "requires mise")
+    def test_add_ios_for_workspace_quotes_user_input_and_honors_task_aliases(self):
+        tool = self.tool("project-kit", 'printf "%s\\n" "$@" > calls')
+        self.env["PROJECT_KIT_ROOT"] = str(tool.parent)
+        config = self.root / "mise.toml"
+        config.write_text('[tasks.submit]\nalias = "testflight"\nrun = "false"\n')
+        options = ["--workspace", "My Project.xcworkspace", "--scheme", "Notes' iOS", "--bundle-id", "dev.notes.app"]
+        self.assertIn("already exists", self.invoke("add", "ios", *options, ok=False).stderr)
+        self.assertFalse((self.root / "mise-tasks").exists())
+        config.unlink()
+        self.invoke("add", "ios", "--workspace", "App.xcworkspace", ok=False)
+        self.invoke("add", "ios", *options)
+        subprocess.run(["mise", "testflight", "--archive-only"], cwd=self.root, env=self.env, check=True, timeout=20)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), ["testflight", *options, "--archive-only"])
