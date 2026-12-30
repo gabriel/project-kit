@@ -3,7 +3,7 @@
 description = "Build for the iOS Simulator"
 depends = ["setup"]
 run = '''
-xcodebuild -quiet -project @NAME@.xcodeproj -scheme @NAME@ -configuration Debug \
+python3 -B scripts/packages.py ios -quiet -configuration Debug \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/ios CODE_SIGNING_ALLOWED=NO build
 '''
 
@@ -11,13 +11,13 @@ xcodebuild -quiet -project @NAME@.xcodeproj -scheme @NAME@ -configuration Debug 
 description = "Archive and upload an internal TestFlight build"
 raw_args = true
 depends = ["setup"]
-run = "python3 scripts/testflight.py --project @NAME@.xcodeproj --scheme @NAME@ --bundle-id @BUNDLE_ID@"
+run = "python3 -B scripts/testflight.py --starter-packages --project @NAME@.xcodeproj --scheme @NAME@ --bundle-id @BUNDLE_ID@"
 
 [tasks.ios-archive]
 description = "Archive the signed iOS app without uploading"
 depends = ["setup"]
-run = "python3 scripts/testflight.py --project @NAME@.xcodeproj --scheme @NAME@ --bundle-id @BUNDLE_ID@ --archive-only"
+run = "python3 -B scripts/testflight.py --starter-packages --project @NAME@.xcodeproj --scheme @NAME@ --bundle-id @BUNDLE_ID@ --archive-only"
 
 [tasks.ios-upload]
 description = "Retry an existing archive without rebuilding"
-run = "python3 scripts/testflight.py --project @NAME@.xcodeproj --scheme @NAME@ --bundle-id @BUNDLE_ID@ --upload-only"
+run = "python3 -B scripts/testflight.py --project @NAME@.xcodeproj --scheme @NAME@ --bundle-id @BUNDLE_ID@ --upload-only"

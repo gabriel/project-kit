@@ -83,11 +83,15 @@ def upload(args):
             raise ValueError(f"Missing or invalid Xcode project or workspace at {source}.")
         if archive.exists() or archive.is_symlink():
             raise ValueError(f"{archive} already exists. Inspect it before retrying with --upload-only.")
+        packages = []
+        if getattr(args, "starter_packages", False):
+            from packages import xcode_args
+            packages = xcode_args("archive")
         directory.mkdir(parents=True, exist_ok=True)
         subprocess.run([
             "xcodebuild", "-project" if args.project else "-workspace", source, "-scheme", args.scheme,
             "-destination", "generic/platform=iOS", "-configuration", "Release",
-            "-derivedDataPath", ".build/ios", "-archivePath", archive, *auth,
+            "-derivedDataPath", ".build/ios", "-archivePath", archive, *packages, *auth,
             "archive", f"DEVELOPMENT_TEAM={team}", f"CURRENT_PROJECT_VERSION={build}",
         ], check=True)
 
@@ -110,6 +114,7 @@ def upload(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     add_arguments(parser)
+    parser.add_argument("--starter-packages", action="store_true", help=argparse.SUPPRESS)
     try:
         upload(parser.parse_args())
     except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.CalledProcessError) as error:

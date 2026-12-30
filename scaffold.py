@@ -26,6 +26,8 @@ def add_commands(commands):
     new.add_argument("directory", type=Path, help="New or empty directory, e.g. ~/projects/Notes")
     new.add_argument("--name", help="App or crate name (default: directory name)")
     new.add_argument("--bundle-id", help="Apple bundle identifier (default: com.example.NAME)")
+    new.add_argument("--no-swiftdepot", action="store_true",
+                     help="Use native package resolution without SwiftDepot in an Apple starter")
 
     add = commands.add_parser("add", help="Install a mise distribution task in an existing checkout")
     kinds = add.add_subparsers(dest="kind", required=True)
@@ -37,13 +39,14 @@ def add_commands(commands):
         kind.add_argument("directory", nargs="?", type=Path, default=Path("."))
 
 
-def apple_files(name, bundle_id, platforms):
+def apple_files(name, bundle_id, platforms, swiftdepot=True):
     root = TEMPLATES / "apple"
     bundle_id = bundle_id or "com.example." + name
     testflight.validate_bundle_id(bundle_id)
     destinations = {"mac": "macOS", "ios": "iOS"}
     values = {
         "@NAME@": name,
+        "@DEPOT_DEFAULT@": "1" if swiftdepot else "0",
         "@BUNDLE_ID@": bundle_id,
         "@DESTINATIONS@": ", ".join(destinations[p] for p in platforms),
         "@BUILDS@": ", ".join(f'"{p}-build"' for p in platforms),
@@ -54,6 +57,10 @@ def apple_files(name, bundle_id, platforms):
         "Core/Tests/AppCoreTests/CounterTests.swift", "README.md", "mise.toml",
     )}
     files[".gitignore"] = (root / "gitignore").read_text()
+    files["scripts/packages.py"] = (root / "packages.py").read_text()
+    if swiftdepot:
+        files["mise.toml"] += (root / "swiftdepot.toml").read_text()
+        files["README.md"] += (root / "swiftdepot.md").read_text()
     for platform in platforms:
         files["mise.toml"] += (root / f"{platform}.toml").read_text()
         files["README.md"] += (root / f"{platform}.md").read_text()
@@ -76,6 +83,7 @@ def create(args):
         require(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name), "Use --name with a valid Rust crate name.")
         require(name not in {"build", "deps", "examples", "incremental"},
                 f"Cargo reserves {name} for build output. Pick a different --name.")
+        require(not args.no_swiftdepot, "--no-swiftdepot only applies to Apple projects.")
         require(not args.bundle_id, "A Rust CLI does not use an Apple bundle identifier.")
         root = TEMPLATES / "rust"
         files = {path: (root / path).read_text().replace("@NAME@", name)
@@ -84,7 +92,7 @@ def create(args):
     else:
         require(re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", name),
                 "Use --name with an initial letter and only letters, digits or hyphens.")
-        files = apple_files(name, args.bundle_id, PLATFORMS[args.kind])
+        files = apple_files(name, args.bundle_id, PLATFORMS[args.kind], not args.no_swiftdepot)
 
     directory.mkdir(parents=True, exist_ok=True)
     for relative, contents in files.items():

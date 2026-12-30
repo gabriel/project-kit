@@ -44,15 +44,24 @@ class ScaffoldTests(unittest.TestCase):
                 self.invoke("new", kind, root, "--name", name, *options)
                 self.assertTrue((root / ".git/HEAD").read_text().endswith("refs/heads/main\n"))
                 config = tomllib.loads((root / "mise.toml").read_text())
-                self.assertSetEqual(set(config["tasks"]), {"setup", "dev", "build", "test"} | extra)
+                common = {"setup", "dev", "build", "test"}
+                if kind != "rust":
+                    common.add("resolve")
+                self.assertSetEqual(set(config["tasks"]), common | extra)
                 self.assertFalse((root / "release.toml").exists())
                 self.assertEqual((root / "scripts/beta.sh").exists(), "beta" in extra)
                 self.assertEqual((root / "scripts/testflight.py").exists(), "testflight" in extra)
                 if kind == "rust":
                     self.assertEqual(tomllib.loads((root / "Cargo.toml").read_text())["package"]["name"], name)
                     self.assertNotIn("python", config["tools"])
+                    self.assertNotIn("github:gabriel/swift-depot", config["tools"])
+                    self.assertFalse((root / "scripts/packages.py").exists())
                     self.assertFalse((root / "project.yml").exists())
                 else:
+                    depot = config["tools"]["github:gabriel/swift-depot"]
+                    self.assertRegex(depot["version"], r"^\d+\.\d+\.\d+$")
+                    self.assertRegex(depot["checksum"], r"^sha256:[0-9a-f]{64}$")
+                    self.assertTrue((root / "scripts/packages.py").is_file())
                     self.assertIn('PRODUCT_BUNDLE_IDENTIFIER: "dev.sample.app"', (root / "project.yml").read_text())
                     self.assertTrue((root / "AppIcon.icon/Assets/Plus.svg").is_file())
                     self.assertEqual(set(config["tasks"]["build"]["depends"]), extra & {"mac-build", "ios-build"})
@@ -61,6 +70,15 @@ class ScaffoldTests(unittest.TestCase):
                         contents = path.read_text()
                         self.assertNotIn(str(ROOT), contents)
                         self.assertNotRegex(contents, r"@[A-Z_]+@")
+
+    def test_apple_starter_can_keep_the_native_package_manager(self):
+        self.invoke("new", "mac", "Legacy", "--no-swiftdepot")
+        project = self.root / "Legacy"
+        config = tomllib.loads((project / "mise.toml").read_text())
+        self.assertNotIn("github:gabriel/swift-depot", config["tools"])
+        self.assertNotIn("resolve", config["tasks"])
+        self.assertFalse((project / "scripts/testflight.py").exists())
+        self.invoke("new", "rust", "Tool", "--no-swiftdepot", ok=False)
 
     def test_mac_ios_alias_generates_the_same_shared_project(self):
         def generated(kind):
@@ -119,7 +137,8 @@ class ScaffoldTests(unittest.TestCase):
         self.invoke("new", "mac", "Notes")
         app = self.root / "Notes"
         env = dict(self.env, MAC_DEVELOPER_ID="Developer ID Application: Example",
-                   PATH=f"{self.root}/fake tools:/bin:/usr/bin")
+                   PROJECT_KIT_SWIFTDEPOT="0",
+                   PATH=f"{self.root}/fake tools:{Path(sys.executable).parent}:/bin:/usr/bin")
         for name in ("codesign", "xcodebuild", "ditto", "xcrun"):
             self.tool(name, 'echo "${0##*/} $*" >> log\n'
                             'if [ "$1" = "notarytool" ]; then exit 17; fi\n')

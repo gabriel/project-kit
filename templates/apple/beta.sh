@@ -19,7 +19,7 @@ if [[ -n "${MAC_DEVELOPER_ID:-}" || -n "${MAC_NOTARY_PROFILE:-}" ]]; then
   }
 fi
 
-xcodebuild -quiet -project @NAME@.xcodeproj -scheme @NAME@ -configuration Release \
+python3 -B scripts/packages.py beta -quiet -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath .build/beta \
   PRODUCT_NAME=@NAME@Beta PRODUCT_BUNDLE_IDENTIFIER=@BUNDLE_ID@.beta CODE_SIGN_IDENTITY=- build
 app=.build/beta/Build/Products/Release/@NAME@Beta.app
