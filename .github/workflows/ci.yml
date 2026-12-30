@@ -17,4 +17,5 @@ jobs:
         with:
           version: 2026.8.8
       - run: mise test
-      - run: mise smoke
+      - run: mise package
+      - run: mise smoke "dist/project-kit-$(cat VERSION).tar.gz"

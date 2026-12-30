@@ -5,7 +5,17 @@ unset MAC_DEVELOPER_ID MAC_NOTARY_PROFILE IOS_TEAM IOS_BUILD_NUMBER CARGO_TARGET
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-./project-kit new apple "$work/Apple app" --name Notes --bundle-id org.example.Notes
+tool="$PWD/project-kit"
+if [[ $# -gt 0 ]]; then
+  # Exercise the installed layout from outside the source checkout.
+  version=$(cat VERSION)
+  tar -xzf "$1" -C "$work"
+  tool="$work/project-kit"
+  ln -s "project-kit-$version/project-kit" "$tool"
+  test "$("$tool" --version)" = "project-kit $version"
+fi
+cd "$work"
+"$tool" new apple "$work/Apple app" --name Notes --bundle-id org.example.Notes
 (
   cd "$work/Apple app"
   mise install
@@ -24,7 +34,7 @@ trap 'rm -rf "$work"' EXIT
   grep -q IOS_TEAM "$work/preflight.log"
 )
 
-./project-kit new rust "$work/greet"
+"$tool" new rust "$work/greet"
 (
   cd "$work/greet"
   mise install
