@@ -36,6 +36,19 @@ class CommandTests(unittest.TestCase):
         return subprocess.run([sys.executable, CLI, *args], cwd=self.root, env=self.env,
                               text=True, capture_output=True, timeout=10)
 
+    def test_global_command_works_outside_a_project_via_a_symlink(self):
+        self.config.unlink()
+        link = self.root / "project-kit"
+        link.symlink_to(CLI)
+        version = CLI.with_name("VERSION").read_text().strip()
+        self.assertRegex(version, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        result = subprocess.run([sys.executable, link, "--version"], cwd=self.root, env=self.env,
+                                text=True, capture_output=True, check=True)
+        self.assertEqual(result.stdout, f"project-kit {version}\n")
+        self.assertIn("project-kit new apple", self.invoke().stdout)
+        self.assertIn("release.toml", self.invoke("beta").stderr)
+        self.assertFalse((self.root / "dist").exists())
+
     def test_distribution_settings_are_for_this_checkout(self):
         result = self.invoke("distribution-env")
         self.assertEqual(result.returncode, 0, result.stderr)

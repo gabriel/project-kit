@@ -3,6 +3,7 @@
 
 import argparse
 import os
+from pathlib import Path
 import plistlib
 import shutil
 import subprocess
@@ -33,8 +34,20 @@ from signed import SignedRelease
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="action", required=True)
+    version = Path(__file__).resolve().with_name("VERSION").read_text().strip()
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples
+  project-kit new mac Notes
+  project-kit new ios Pocket --bundle-id org.example.Pocket
+  project-kit new apple Sketch
+  project-kit new rust note-tool
+
+Run mise build and mise test in the new directory.
+Use project-kit COMMAND --help for command options.""")
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {version}")
+    commands = parser.add_subparsers(dest="action", title="commands", metavar="COMMAND")
     scaffold.add_commands(commands)
     testflight.add_arguments(commands.add_parser("testflight", help="Archive and upload an internal iOS build"))
     for action, description in (
@@ -45,17 +58,28 @@ def main():
         command = commands.add_parser(action, help=description)
         command.add_argument("version", nargs="?")
         command.add_argument("build", type=int, nargs="?")
-    for action in ("staging", "promote", "check-release-credentials", "check-github", "debug-identity", "distribution-env"):
-        commands.add_parser(action)
-    framework = commands.add_parser("sign-sparkle")
+    for action, description in (
+        ("staging", "Publish a staging update"),
+        ("promote", "Promote the latest beta to a stable release"),
+        ("check-release-credentials", "Check Mac signing and notarization credentials"),
+        ("check-github", "Check GitHub release access"),
+        ("debug-identity", "Select a Mac development signing identity"),
+        ("distribution-env", "Print public distribution build settings"),
+    ):
+        commands.add_parser(action, help=description)
+    framework = commands.add_parser("sign-sparkle", help="Sign the embedded Sparkle framework")
     framework.add_argument("app")
     framework.add_argument("options", nargs=argparse.REMAINDER)
-    commands.add_parser("keychain").add_argument("arguments", nargs="+")
-    commands.add_parser("archive").add_argument("edition", choices=["webkit", "chromium", "beta"])
-    commands.add_parser("appcast").add_argument("channel", choices=["beta", "staging", "release"])
+    commands.add_parser("keychain", help="Manage a release keychain").add_argument("arguments", nargs="+")
+    archive = commands.add_parser("archive", help="Package a staged Mac app")
+    archive.add_argument("edition", choices=["webkit", "chromium", "beta"])
+    appcast = commands.add_parser("appcast", help="Prepare a Sparkle update feed")
+    appcast.add_argument("channel", choices=["beta", "staging", "release"])
     runner_ci.add_commands(commands)
     debug_app.add_commands(commands)
     args = parser.parse_args()
+    if args.action is None:
+        return parser.print_help()
     if args.action == "new":
         return scaffold.create(args)
     if args.action == "add":
@@ -66,6 +90,9 @@ def main():
         return keychain(*args.arguments)
     if args.action == "sign-sparkle":
         return sign_sparkle(args.app, args.options)
+    if not Path("release.toml").is_file():
+        parser.error(f"Run {args.action} in an app checkout with release.toml. "
+                     "Use mise tasks to list a starter project's commands.")
     if args.action in ("debug-identity", "debug-app", "test"):
         # Debugging and CI do not require a distribution identity or a feed.
         with open("release.toml", "rb") as file:

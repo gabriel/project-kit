@@ -5,15 +5,30 @@ command. Each project gets editable source, a test, a local Git repository
 and its own [mise](https://mise.jdx.dev/) tasks. Build it on another machine
 without keeping a copy of the generator around.
 
-## Start a project
+## Install
 
-Install Git and mise. Apple projects also need Xcode 26 or later with the
-SDKs for your target platforms. From a directory where you keep projects,
-try a shared Mac and iOS app.
+Install the CLI from the [Homebrew tap](https://github.com/gabriel/homebrew-tap).
+Homebrew also installs mise and Python.
 
 ```sh
-git clone https://github.com/gabriel/project-kit.git
-./project-kit/project-kit new apple Notes --bundle-id com.example.Notes
+brew install gabriel/tap/project-kit
+project-kit --version
+```
+
+Run `project-kit --help` for all commands. Upgrade with
+`brew upgrade gabriel/tap/project-kit`. To install manually, download the CLI
+archive and its checksum from [Releases](https://github.com/gabriel/project-kit/releases/latest).
+Verify the download with `shasum -a 256 -c project-kit-*.tar.gz.sha256`, extract
+the archive and put a symlink to its `project-kit` executable on your `PATH`.
+Keep the extracted files together. You'll need Python 3.11+ and mise.
+
+## Start a project
+
+Install Git. For Apple projects, install Xcode 26 or later with the SDKs for
+your target platforms. Try a shared Mac and iOS app from any directory.
+
+```sh
+project-kit new apple Notes --bundle-id com.example.Notes
 cd Notes
 mise install
 mise build
@@ -21,20 +36,20 @@ mise test
 mise dev
 ```
 
+If mise asks for trust, review the generated `mise.toml` and run `mise trust`.
 Use your registered bundle ID for distribution. Omit `--bundle-id` for a
 local experiment. The destination must be new or empty. To keep a different
 directory name, pass `--name Notes`. Project Kit initializes `main` locally
 and leaves committing, creating a remote and publishing to you.
 
-From the Project Kit checkout, `mise new` is shorthand for `./project-kit new`.
 Pick one starter and run the remaining tasks from its directory.
 
 | Create | What you get | Distribution |
 | --- | --- | --- |
-| `mise new mac ../Notes` | SwiftUI Mac app | `mise beta` |
-| `mise new ios ../Pocket` | SwiftUI iPhone app | `mise testflight` |
-| `mise new apple ../Sketch` | One app targeting macOS and iOS | Both |
-| `mise new rust ../note-tool` | Cargo binary with a locked toolchain | `mise release` builds an optimized local binary |
+| `project-kit new mac Notes` | SwiftUI Mac app | `mise beta` |
+| `project-kit new ios Pocket` | SwiftUI iPhone app | `mise testflight` |
+| `project-kit new apple Sketch` | One app targeting macOS and iOS | Both |
+| `project-kit new rust note-tool` | Cargo binary with a locked toolchain | `mise release` builds an optimized local binary |
 
 Use `mise tasks` to list commands. For Apple projects, edit `project.yml` and
 run `mise setup` to regenerate the Xcode project. `mise dev` opens it in Xcode.
@@ -84,21 +99,21 @@ before running `mise ios-upload` with the same settings. After processing,
 
 ## Add tasks to an existing app
 
-From Project Kit, use `mise add` to install a file task in a trusted app
-checkout. The command checks for conflicting tasks and aliases, then writes
-an executable under `mise-tasks/`. Your existing `mise.toml` stays intact.
-Review and commit the new file with your app.
+Use `project-kit add` to install a file task in a trusted app checkout.
+Omit the directory to use the current one. The command checks for conflicting
+tasks and aliases, then writes an executable under `mise-tasks/`. Your existing
+`mise.toml` stays intact. Review and commit the new file with your app.
 
 ```sh
-mise add mac ../Notes --wrapper scripts/with-build.sh
-mise add ios ../Pocket --project app/Pocket.xcodeproj --scheme Pocket --bundle-id org.example.Pocket
+project-kit add mac Notes --wrapper scripts/with-build.sh
+project-kit add ios Pocket --project app/Pocket.xcodeproj --scheme Pocket --bundle-id org.example.Pocket
 ```
 
 - Mac apps need a [release.toml](docs/mac-releases.md#use-from-a-checkout).
   Omit `--wrapper` if the project already supplies its build lock and settings.
 - For iOS you can substitute `--workspace` for `--project`. The generated task
   accepts `--archive-only` or `--upload-only`. If you already have
-  `mise ios-archive` and `mise ios-upload`, use `mise add ios ../Pocket` with
+  `mise ios-archive` and `mise ios-upload`, use `project-kit add ios Pocket` with
   no other flags. It runs the app's own tasks in order, keeping their signing
   and distribution settings. A failed archive stops the upload.
 - For shared commands, [pin the tool by commit and checksum](docs/runner-ci.md#connect-the-app)
@@ -108,9 +123,23 @@ mise add ios ../Pocket --project app/Pocket.xcodeproj --scheme Pocket --bundle-i
 
 ## Project Kit development
 
+In a source checkout, `mise new` and `mise add` run the local `./project-kit`.
 Run `mise test` for the Python suite and Swift type check. Run `mise smoke`
 on a Mac to generate temporary Apple and Rust projects, compile both, run
 their tests and verify the locally signed beta. Neither command uploads an app.
+
+To build a CLI release, commit the new `VERSION` and run the following on
+the commit you plan to tag. Packaging always uses the committed files.
+
+```sh
+mise package
+mise smoke "dist/project-kit-$(cat VERSION).tar.gz"
+```
+
+Tag that commit as `vX.Y.Z` and attach the archive and its `.sha256` file
+from `dist/` to the GitHub release. Update the URL and SHA-256 in the tap's
+`Formula/project-kit.rb` and run `brew test gabriel/tap/project-kit` on the
+new install.
 
 Project Kit builds on [macos-release](https://github.com/gabriel/macos-release),
 which remains available at its original URL for existing consumers. New
