@@ -140,6 +140,31 @@ mise swiftdepot --incremental build
   The subsequent build has its own network behavior. The equivalent environment
   variables are `SWIFTDEPOT_OFFLINE=1` and `SWIFTDEPOT_INCREMENTAL=1`.
 
+### Keep an existing build script
+
+If your script already sets up the app, restore once inside its build lock
+and pass the path to the same project and scheme you configured.
+
+```sh
+set -eu
+packages="$(mise swiftdepot)"
+xcodebuild -project app/Notes.xcodeproj -scheme Notes \
+  -clonedSourcePackagesDirPath "$packages" \
+  -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates build
+```
+
+For a standalone Swift package, pass `--scratch-path "$packages"` and
+`--force-resolved-versions` to `swift build` or `swift test`.
+
+### Measure the whole build
+
+`mise swiftdepot --json-stats` times the restore. Xcode still loads the
+package graph, and verifying an existing checkout can add time to a small
+edit. Before changing your default workflow, compare your usual command with
+`time mise swiftdepot build` using matching flags and warm download caches.
+Use separate build directories and compare fresh builds, repeated builds
+without changes, and rebuilds after the same source edit.
+
 ## Mac betas
 
 In a fresh Mac project, `mise beta` produces `dist/NotesBeta.zip` with a
