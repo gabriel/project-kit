@@ -147,6 +147,7 @@ import DepotKit
   cd "$work/greet"
   "$tool" add ci
   grep -q 'runner: ubuntu-24.04' .github/workflows/ci.yml
+  "$tool" add ci --print | cmp - .github/workflows/ci.yml
   mise install
   mise setup
   mise build

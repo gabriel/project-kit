@@ -270,6 +270,26 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(config.read_text(), original)
 
     @unittest.skipUnless(shutil.which("mise"), "requires mise")
+    def test_print_ci_validates_tasks_and_preserves_a_custom_caller(self):
+        config = self.root / "mise.toml"
+        config.write_text('[tasks]\nci-build = "true"\nci-test = "true"\n')
+        args = ["add", "ci", "--runner", "tart-public", "--repo", "team/notes", "--actor", "alice",
+                "--tasks", "gui", "--workflow", "public-ci.yml", "--print"]
+        preview = self.invoke(*args).stdout
+        self.assertTrue(preview.startswith("name: CI\n"))
+        self.assertIn("tasks: gui", preview)
+        folder = self.root / ".github/workflows"
+        self.assertFalse(folder.exists())
+        folder.mkdir(parents=True)
+        existing = folder / "public-ci.yml"
+        existing.write_text("name: Preserve me\n")
+        self.assertEqual(self.invoke(*args).stdout, preview)
+        self.assertEqual(existing.read_text(), "name: Preserve me\n")
+        self.assertEqual(list(folder.iterdir()), [existing])
+        config.write_text('[tasks]\nci-test = "true"\n')
+        self.assertIn("ci-build", self.invoke(*args, ok=False).stderr)
+
+    @unittest.skipUnless(shutil.which("mise"), "requires mise")
     def test_ci_rejects_missing_tasks_invalid_combinations_and_symlinks_before_writing(self):
         config = self.root / "mise.toml"
         config.write_text('[tasks]\nbuild = "true"\ntest = "true"\n')

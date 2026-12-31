@@ -51,6 +51,8 @@ def add_commands(commands):
     depot.add_argument("--local-package", type=Path, action="append", default=[],
                        help="Local dependency relative to the Swift package (repeat for each one)")
     ci = kinds.add_parser("ci", help="Add a pinned GitHub Actions build and test workflow")
+    ci.add_argument("--print", dest="preview", action="store_true",
+                    help="Print the validated caller without writing a file, even if the workflow exists")
     ci.add_argument("--runner", choices=["macos-26", "ubuntu-24.04", *runner_setup.POOLS],
                     help="Hosted runner or guarded Tart pool (default: macos-26, Ubuntu for Rust starters)")
     ci.add_argument("--repo", help="OWNER/REPOSITORY, required for Tart")
@@ -294,12 +296,15 @@ def add_ci(root, args, tasks):
     require(args.tasks != "swiftdepot" or cache, "The swiftdepot tasks require --swift-cache.")
     body = ci_workflow(runner, args.tasks, cache, app=args.app, repo=args.repo,
                        actor=args.actor, branch=args.branch, hosted_cache=not args.no_hosted_cache)
+    if args.preview:
+        return print(body, end="")
 
     folder = root / ".github/workflows"
     require(not folder.parent.is_symlink() and not folder.is_symlink(),
             "Refusing to write a workflow through a symlink.")
     path = folder / args.workflow
-    require(not path.exists() and not path.is_symlink(), f"{path} already exists. Choose a different --workflow.")
+    require(not path.exists() and not path.is_symlink(),
+            f"{path} already exists. Use --print to review the caller or choose a different --workflow.")
     folder.mkdir(parents=True, exist_ok=True)
     with path.open("x") as file:
         file.write(body)

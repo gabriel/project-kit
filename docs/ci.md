@@ -23,6 +23,8 @@ requests and pushes to `main`, and allows manual dispatch after it lands on
 the default branch. No release configuration or signing secrets are needed.
 For another branch or an existing workflow, use `--branch trunk` or
 `--workflow checks.yml`. Project Kit leaves existing files alone.
+Use `--print` to validate the local tasks and preview a caller on stdout
+without creating or replacing a workflow.
 
 | Task set | Runs | Where to use it |
 | --- | --- | --- |
@@ -42,6 +44,14 @@ project-kit add swiftdepot Notes --project app/Notes.xcodeproj --scheme Notes
 project-kit add ci Notes --runner tart-private --repo example/notes \
   --actor maintainer --tasks gui --app Notes --swift-cache
 ```
+
+If the app already calls the Mac mini workflow, add `--print` to the
+second command and compare the generated job with the existing one.
+Keep the original filename, dependencies between jobs, contributor checks,
+queue policy, timeout and snapshot settings. Change the reusable workflow
+pin and enable `swift-cache: true`. The original `mini` runner default
+keeps the existing label selection. Select a Tart pool only after checking
+that every intended registration, including extra workers, has its label.
 
 Keep the app's build locks, signing flags and test configuration. Within
 `ci-build`, compile tests with `mise swiftdepot build-for-testing -- -destination 'platform=macOS'`.
