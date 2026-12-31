@@ -201,6 +201,19 @@ immediately** through the signed or rolling Mac workflow. Set up the
 and pin Project Kit first. For a signed feed, `mise beta VERSION BUILD`
 prepares the release without publishing.
 
+### Signed Mac updates
+
+Use `project-kit add mac-release --help` for an XcodeGen app. Choose
+`--starter` to add Sparkle to a fresh Mac starter or `--existing-updater` for
+an app with its own update UI. Preview the configuration with `--print`.
+Project Kit signs the staged app and its Sparkle helpers, notarizes and
+staples the app and installer, and verifies a signed, bundle-bound appcast.
+
+Follow the [setup and trial guide](docs/mac-releases.md#add-signed-updates-to-an-xcodegen-app).
+`mise trial-release 1.0.0-beta.1 2` exercises the pipeline on a clean local
+commit. It submits to Apple and keeps the results in `dist/trials/`.
+It doesn't publish a release or require a running update service.
+
 ## iOS TestFlight
 
 Create an [App Store Connect app record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)

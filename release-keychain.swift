@@ -42,7 +42,7 @@ func run(_ arguments: [String]) throws {
     }
 
     guard let command = arguments.first, arguments.count >= 2 else {
-        throw ReleaseKeychainError("Expected init, unlock, import-sparkle, or verify-sparkle")
+        throw ReleaseKeychainError("Expected init, unlock, generate-sparkle, import-sparkle, or verify-sparkle")
     }
     let directory = URL(fileURLWithPath: arguments[1], isDirectory: true)
     let keychainURL = directory.appendingPathComponent("signing.keychain-db")
@@ -84,11 +84,26 @@ func run(_ arguments: [String]) throws {
     if command == "unlock", arguments.count == 2 {
         return
     }
-    if command == "import-sparkle", arguments.count == 3 {
-        let key = FileHandle.standardInput.readDataToEndOfFile()
-        guard let encoded = String(data: key, encoding: .utf8)?.trimmingCharacters(in: .newlines),
-              let decoded = Data(base64Encoded: encoded), [32, 96].contains(decoded.count) else {
-            throw ReleaseKeychainError("Standard input must contain an existing Sparkle key export")
+    if ["generate-sparkle", "import-sparkle"].contains(command), arguments.count == 3 {
+        guard !arguments[2].isEmpty else {
+            throw ReleaseKeychainError("Specify a separate Keychain account for this app")
+        }
+        let encoded: String
+        let publicKey: String?
+        if command == "generate-sparkle" {
+            // Sparkle accepts a base64-encoded 32-byte Ed25519 seed. Keep the
+            // new seed in this process and the dedicated Keychain only.
+            let key = Curve25519.Signing.PrivateKey()
+            encoded = key.rawRepresentation.base64EncodedString()
+            publicKey = key.publicKey.rawRepresentation.base64EncodedString()
+        } else {
+            let key = FileHandle.standardInput.readDataToEndOfFile()
+            guard let text = String(data: key, encoding: .utf8)?.trimmingCharacters(in: .newlines),
+                  let decoded = Data(base64Encoded: text), [32, 96].contains(decoded.count) else {
+                throw ReleaseKeychainError("Standard input must contain an existing Sparkle key export")
+            }
+            encoded = text
+            publicKey = nil
         }
         var trustedTool: SecTrustedApplication?
         try check(SecTrustedApplicationCreateFromPath("/usr/bin/security", &trustedTool))
@@ -109,6 +124,8 @@ func run(_ arguments: [String]) throws {
             kSecAttrAccess: access,
             kSecValueData: Data(encoded.utf8),
         ] as CFDictionary, nil))
+        // SecItemAdd refuses duplicate accounts. Never rotate on a retry.
+        if let publicKey { print(publicKey) }
         return
     }
     throw ReleaseKeychainError("Expected init, unlock, import-sparkle, or verify-sparkle")

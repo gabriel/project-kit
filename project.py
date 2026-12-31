@@ -1,6 +1,6 @@
 """Project-local release settings. Resolve paths against the caller's checkout."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import os
 from pathlib import Path
@@ -40,8 +40,8 @@ class Project:
     account: str
     credentials_dir: str
     marker: str
-    setup: list[str]
-    build: list[str]
+    setup: list[str] = field(default_factory=list)
+    build: list[str] = field(default_factory=list)
     workflow: str = "signed"
     minimum_os: str = "15.0"
     channel_key: str = "UpdateChannel"
@@ -52,6 +52,8 @@ class Project:
     notary_profile: str = "REL"
     homepage: str = ""
     notes: str = ""
+    xcodegen: bool = False
+    resources: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, path=Path("release.toml")):
@@ -75,8 +77,17 @@ class Project:
         require(not project.homepage or project.homepage.startswith("https://"), "Use an HTTPS homepage.")
         require(project.identity and project.identity != "-", "Distribution requires Developer ID signing.")
         require(project.public_key and project.account and project.notary_profile, "Incomplete signing configuration.")
-        require(all(isinstance(cmd, list) and cmd and all(isinstance(s, str) for s in cmd)
-                    for cmd in (project.setup, project.build)), "Use argument arrays for setup and build.")
+        require(isinstance(project.xcodegen, bool), "Expected a boolean xcodegen setting.")
+        if project.xcodegen:
+            require(project.workflow == "signed" and not project.setup and not project.build,
+                    "XcodeGen manages setup and build for the signed workflow.")
+            require(isinstance(project.resources, list) and all(isinstance(s, str) and s for s in project.resources),
+                    "Use an argument array for the optional resources command.")
+            require(project.identity.startswith("Developer ID Application: "),
+                    "Use a Developer ID Application signing identity.")
+        else:
+            require(all(isinstance(cmd, list) and cmd and all(isinstance(s, str) for s in cmd)
+                        for cmd in (project.setup, project.build)), "Use argument arrays for setup and build.")
         if project.workflow == "rolling":
             for key, expected in (("SPARKLE_FEED_URL", project.feed), ("UPDATE_DOWNLOAD_URL_PREFIX", project.updates)):
                 require(project.env(key) in ("", expected), f"{prefix}_{key} must use the Worker domain.")
@@ -98,12 +109,32 @@ class Project:
         return Path(f"dist/{self.name}.app")
 
     @property
-    def tools(self):
-        derived = self.env("DERIVED_DATA")
+    def derived_data(self):
+        derived = self.env("DERIVED_DATA") or (".build/distribution" if self.xcodegen else "")
         require(derived, f"Run through the project's build wrapper to set {self.prefix}_DERIVED_DATA.")
-        return Path(derived) / "SourcePackages/artifacts/sparkle/Sparkle/bin"
+        return Path(derived)
+
+    @property
+    def tools(self):
+        return self.derived_data / "SourcePackages/artifacts/sparkle/Sparkle/bin"
+
+    def update_info(self, version, build, channel):
+        """Write and check the same signed feed policy in every distribution."""
+        return {
+            "CFBundleIdentifier": self.bundle_id, "CFBundleVersion": str(build),
+            "CFBundleShortVersionString": version, self.channel_key: channel,
+            "SUFeedURL": self.feed, "SUPublicEDKey": self.public_key,
+            "SUEnableAutomaticChecks": True, "SUVerifyUpdateBeforeExtraction": True,
+            "SURequireSignedFeed": True, "SURequireFeedBundleIdentifier": True,
+            "SUAllowsPackageUpdates": False, "LSMinimumSystemVersion": self.minimum_os,
+        }
 
     def base_version(self):
+        if self.xcodegen and not self.version:
+            match = re.search(r"""^\s*MARKETING_VERSION:\s*["']?(\d+\.\d+\.\d+)["']?\s*$""",
+                              Path("project.yml").read_text(), re.MULTILINE)
+            require(match, "Set MARKETING_VERSION in project.yml or version in release.toml.")
+            return match[1]
         return self.version or tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
 
     def build_floor(self):

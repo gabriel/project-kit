@@ -9,6 +9,7 @@ import shlex
 import tomllib
 
 from project import output, require, run
+import mac_release_setup
 import runner_setup
 import testflight
 
@@ -40,6 +41,8 @@ def add_commands(commands):
     kinds = add.add_subparsers(dest="kind", required=True)
     mac = kinds.add_parser("mac", help="Add mise beta for the existing release.toml workflow")
     mac.add_argument("--wrapper", type=Path, help="Run the publisher through this build wrapper")
+    release = kinds.add_parser("mac-release", help="Add Developer ID, notarization and signed Sparkle updates")
+    mac_release_setup.add_arguments(release)
     ios = kinds.add_parser("ios", help="Add mise testflight for an Xcode project or existing iOS tasks")
     testflight.add_source_arguments(ios, required=False)
     depot = kinds.add_parser("swiftdepot", help="Add locked restores, builds and tests with SwiftDepot")
@@ -64,7 +67,7 @@ def add_commands(commands):
     ci.add_argument("--no-hosted-cache", action="store_true",
                     help="Keep SwiftDepot downloads out of GitHub's cache, including on public repositories")
     runner_setup.policy_arguments(ci)
-    for kind in (mac, ios, depot, ci):
+    for kind in (mac, release, ios, depot, ci):
         kind.add_argument("directory", nargs="?", type=Path, default=Path("."))
 
 
@@ -315,6 +318,8 @@ def add(args):
     root = args.directory.expanduser().resolve()
     require(root.is_dir(), f"Missing checkout at {root}.")
     tasks = local_tasks(root)
+    if args.kind == "mac-release":
+        return mac_release_setup.install(root, args, tasks, apple_files)
     if args.kind == "ci":
         return add_ci(root, args, tasks)
     task = {"mac": "beta", "ios": "testflight", "swiftdepot": "swiftdepot"}[args.kind]

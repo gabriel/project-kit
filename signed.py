@@ -1,5 +1,6 @@
 """Versioned release workspaces with a byte-preserved, signed Sparkle feed."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 from apple import Signing
 import github_release as github
+import xcode_release
 from project import output, require, run, sha256
 from storage import check_website, fetch_feed, publish_update
 from versions import parse_version, build_number, next_prerelease
@@ -19,11 +21,16 @@ from versions import parse_version, build_number, next_prerelease
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 VERSION = re.compile(r"[0-9]+[.][0-9]+[.][0-9]+(-beta[.][1-9][0-9]*)?")
 RELEASES = Path("dist/releases")
+TRIALS = Path("dist/trials")
+
+
+def clean_commit():
+    require(not output("git", "status", "--porcelain"), "Start with a clean checkout.")
+    return output("git", "rev-parse", "HEAD")
 
 
 def release_commit():
-    require(not output("git", "status", "--porcelain"), "Start with a clean checkout.")
-    commit = output("git", "rev-parse", "HEAD")
+    commit = clean_commit()
     require(output("git", "ls-remote", "origin", "refs/heads/main").split()[:1] == [commit],
             "Release the merged origin/main commit.")
     return commit
@@ -103,15 +110,7 @@ class SignedRelease(Signing):
                 require(f"Authority={self.project.identity}" in identity and "runtime" in identity, "Incorrect Developer ID or runtime.")
                 require(output("lipo", "-archs", app / "Contents/MacOS" / self.project.name) == "arm64", "Expected Apple silicon.")
                 info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-                expected = {
-                    "CFBundleIdentifier": self.project.bundle_id, "CFBundleVersion": str(build),
-                    "CFBundleShortVersionString": version, self.project.channel_key: channel,
-                    "SUFeedURL": f"{self.project.domain}/appcast.xml", "SUPublicEDKey": self.project.public_key,
-                    "SUEnableAutomaticChecks": True, "SUVerifyUpdateBeforeExtraction": True,
-                    "SURequireSignedFeed": True, "SURequireFeedBundleIdentifier": True,
-                    "SUAllowsPackageUpdates": False, "LSMinimumSystemVersion": self.project.minimum_os,
-                }
-                for key, value in expected.items():
+                for key, value in self.project.update_info(version, build, channel).items():
                     require(info.get(key) == value, f"Invalid {key} in the packaged app.")
             finally:
                 run("hdiutil", "detach", "-quiet", mount)
@@ -122,11 +121,14 @@ class SignedRelease(Signing):
         archive = work / f"{self.project.name}.zip"
         if not (work / "app.json").exists():
             print(f"Building {self.project.name} {version} ({build})")
-            env = dict(os.environ, CONFIGURATION="release", **self.project.distribution_env(version, build, channel))
-            run(*self.project.build, env=env)
             if app.exists():
                 shutil.rmtree(app)
-            run("ditto", self.project.app, app)
+            if self.project.xcodegen:
+                xcode_release.build_app(self, app, version, build, channel)
+            else:
+                env = dict(os.environ, CONFIGURATION="release", **self.project.distribution_env(version, build, channel))
+                run(*self.project.build, env=env)
+                run("ditto", self.project.app, app)
             run("ditto", "-c", "-k", "--keepParent", app, archive)
         if not image.exists():
             self.notarize(archive, app, work / "app.json")
@@ -164,46 +166,75 @@ class SignedRelease(Signing):
                        redirect=f"{self.project.domain}/download/{channel}")
 
     def execute(self, args):
+        if not self.project.xcodegen:
+            return self.run_action(args)
+        # Managed apps share one Xcode checkout and don't need a wrapper lock.
+        Path("dist").mkdir(exist_ok=True)
+        with Path("dist/.release.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return self.run_action(args)
+
+    def run_action(self, args):
         if args.action == "check-release-credentials":
+            if self.project.xcodegen:
+                xcode_release.setup(self.project)
+            if getattr(args, "enable", False):
+                return self.enable_credentials()
             self.check_credentials()
             return
+        trial = args.action == "trial-release"
         automatic = args.action == "beta" and args.version is None
         if not automatic:
             require(args.version and args.build is not None, "Specify a version and build number.")
             require(VERSION.fullmatch(args.version), "Use X.Y.Z or X.Y.Z-beta.N.")
             channel = "beta" if "-beta." in args.version else "release"
-            require(args.action in (channel, "publish"), "Version and task must use the same channel.")
-        require(args.action in ("beta", "publish", "release"), "Invalid signed release action.")
+            require(args.action in (channel, "publish", "trial-release"), "Version and task must use the same channel.")
+        require(args.action in ("beta", "publish", "release", "trial-release"), "Invalid signed release action.")
         require(output("uname", "-m") == "arm64", "Prepare on Apple silicon.")
-        commit = release_commit()
-        if automatic:
+        if trial:
+            require(not os.getenv("GITHUB_ACTIONS"), "Run a signing trial on the release Mac outside Actions.")
+        commit = clean_commit() if trial else release_commit()
+        if self.project.xcodegen:
+            xcode_release.setup(self.project)
+            require(clean_commit() == commit, "Checkout changed during setup.")
+        elif automatic:
             run(*self.project.setup)
         if args.action == "publish":
             self.check_sparkle()
         else:
             self.check_credentials()
         with tempfile.TemporaryDirectory() as tmp:
-            self.release(args, automatic, commit, Path(tmp) / "previous.xml")
+            previous = Path(tmp) / "previous.xml"
+            if trial and args.previous:
+                shutil.copyfile(args.previous, previous)
+            self.release(args, automatic, commit, previous)
 
     def release(self, args, automatic, commit, previous):
-        old = self.current_feed(previous)
+        trial = args.action == "trial-release"
+        if trial:
+            old = self.read_feed(previous) if previous.exists() else {}
+        else:
+            old = self.current_feed(previous)
         version, build = args.version, args.build
         if automatic:
             version, build = self.next_beta(old)
             print(f"Preparing and publishing {self.project.name} {version} ({build}) from {commit}")
             self.check_github(old, version)
             check_website(self.project, check_bucket=True)
-        elif not old and args.action != "publish":
+        elif not trial and not old and args.action != "publish":
             require(output("gh", "release", "list", "--repo", self.project.repo, "--limit", "1", "--json", "tagName") == "[]",
                     "A GitHub release already exists but the old feed is missing.")
         require(build > max(old, default=1), "The build number must increase across both channels.")
         require(all(entry[0] != version for entry in old.values()), "This version is already published.")
         channel = "beta" if "-beta." in version else "release"
-        directory = RELEASES / version
+        directory = (TRIALS if trial else RELEASES) / version
         work = directory / "work"
         require(not automatic or not directory.exists(), f"Inspect existing artifacts in {directory} before continuing.")
         record = work / "source.json"
         source = {"commit": commit, "version": version, "build": build}
+        if trial:
+            source["trial"] = True
+            source["previous"] = sha256(previous) if previous.exists() else None
         notes = Path(f"docs/releases/{version}.md")
         if record.exists():
             require(json.loads(record.read_text()) == source, "This version has already been prepared from another build.")
@@ -211,7 +242,7 @@ class SignedRelease(Signing):
                 notes = work / "notes.md"
         else:
             require(args.action != "publish", "Prepare and notarize this build before publishing.")
-            require(automatic or notes.is_file(), f"Missing {notes}.")
+            require(trial or automatic or notes.is_file(), f"Missing {notes}.")
             work.mkdir(parents=True, exist_ok=True)
             if not notes.is_file():
                 notes = work / "notes.md"
@@ -231,6 +262,10 @@ class SignedRelease(Signing):
         require((new_version, length) == (version, image.stat().st_size), "Archive version or size mismatch.")
         self.sparkle("sign_update", "--verify", image, signature)
         print(f"Verified {channel} build {build} in {directory}")
+        if trial:
+            require(clean_commit() == commit, "Checkout changed during the trial.")
+            print("Local signing trial complete. No release, tag or update was published.")
+            return
         if args.action == "publish":
             check_website(self.project)
         if automatic or args.action == "publish":

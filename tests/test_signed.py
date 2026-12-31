@@ -81,6 +81,20 @@ class CredentialsTests(unittest.TestCase):
         self.assertNotIn("--keychain", self.output.call_args.args)
         self.assertIsNone(SAMPLE.credentials())
 
+    def test_enable_selects_only_a_successfully_verified_keychain(self):
+        with patch.object(self.release, "check_credentials", side_effect=RuntimeError("failed")):
+            with self.assertRaisesRegex(RuntimeError, "failed"):
+                self.release.enable_credentials()
+        self.assertIsNone(SAMPLE.credentials())
+        self.assertNotIn("EXAMPLE_RELEASE_CREDENTIALS_DIR", os.environ)
+        with patch.object(self.release, "check_credentials",
+                          side_effect=lambda: self.assertEqual(SAMPLE.credentials(), self.directory)):
+            self.release.enable_credentials()
+            self.release.enable_credentials()
+        self.assertNotIn("EXAMPLE_RELEASE_CREDENTIALS_DIR", os.environ)
+        self.assertEqual(SAMPLE.credentials(), self.directory)
+        self.assertEqual((self.directory / "example-enabled").stat().st_mode & 0o777, 0o600)
+
     def test_dedicated_keychain_is_reopened_for_apple_operations(self):
         (self.directory / "example-enabled").touch()
         os.environ["EXAMPLE_SIGNING_KEYCHAIN"] = "/legacy"
@@ -194,6 +208,41 @@ class BetaTests(unittest.TestCase):
         self.invoke("beta", self.version, "3")
         self.assertEqual(self.prepare.call_args.args[2], notes)
         self.publish.assert_not_called()
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_trial_extends_only_a_local_feed_and_cannot_publish(self):
+        previous = Path("appcast.xml")
+        previous.write_bytes(b"local signed bytes")
+        args = Namespace(action="trial-release", version=self.version, build=3, previous=previous)
+        self.feed.side_effect = [self.old, self.feed.return_value]
+        self.release.execute(args)
+        self.assertEqual(self.prepare.call_args.args[0], Path("dist/trials") / self.version)
+        self.assertFalse(Path("dist/releases").exists())
+        self.current_feed.assert_not_called()
+        self.publish.assert_not_called()
+        self.assertTrue(all(call.args[0] in ("uname", "git") and "ls-remote" not in call.args
+                            for call in self.output.call_args_list))
+        self.feed.side_effect = [self.old]
+        previous.write_bytes(b"different feed")
+        with self.assertRaisesRegex(SystemExit, "already been prepared"):
+            self.release.execute(args)
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_trial_never_relaxes_normal_main_requirement(self):
+        self.output.side_effect = lambda *args: "other" if "ls-remote" in args else self.command(*args)
+        self.feed.return_value = {3: (self.version, 3, "new")}
+        self.release.execute(Namespace(action="trial-release", version=self.version, build=3, previous=None))
+        self.assertTrue((Path("dist/trials") / self.version / "work/source.json").is_file())
+        for action in ("publish", "beta"):
+            with self.assertRaisesRegex(SystemExit, "origin/main"):
+                self.invoke(action, self.version, 3)
+        self.publish.assert_not_called()
+
+    @patch.dict(os.environ, {"GITHUB_ACTIONS": "true"})
+    def test_trial_requires_local_release_host(self):
+        with self.assertRaisesRegex(SystemExit, "outside Actions"):
+            self.release.execute(Namespace(action="trial-release", version=self.version, build=3, previous=None))
+        self.prepare.assert_not_called()
 
     def test_partial_arguments_never_trigger_publication(self):
         for args in [("beta", self.version), ("publish",), ("release",), ("beta", "0.1.0", "3")]:
