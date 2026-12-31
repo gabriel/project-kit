@@ -28,4 +28,7 @@ jobs:
           exit 1
       - run: mise test
       - run: mise package
-      - run: mise smoke "dist/project-kit-$(cat VERSION).tar.gz"
+      - name: Smoke test generated starters
+        run: mise smoke "dist/project-kit-$(cat VERSION).tar.gz"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
