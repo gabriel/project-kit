@@ -5,8 +5,8 @@ import SwiftUI
 @MainActor
 final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
     @Published private(set) var canCheck = false
-    @Published private(set) var automatic = false
-    @Published private(set) var beta = false
+    @Published private var automatic = false
+    @Published private var beta = false
     private var controller: SPUStandardUpdaterController?
 
     override init() {
@@ -33,14 +33,18 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     func check() { controller?.checkForUpdates(nil) }
 
-    func setAutomatic(_ value: Bool) {
-        controller?.updater.automaticallyChecksForUpdates = value
+    var checksAutomatically: Bool {
+        get { automatic }
+        set { controller?.updater.automaticallyChecksForUpdates = newValue }
     }
 
-    func setBeta(_ value: Bool) {
-        beta = value
-        UserDefaults.standard.set(value ? "beta" : "release", forKey: "updateChannel")
-        controller?.updater.resetUpdateCycle()
+    var includesBeta: Bool {
+        get { beta }
+        set {
+            beta = newValue
+            UserDefaults.standard.set(newValue ? "beta" : "release", forKey: "updateChannel")
+            controller?.updater.resetUpdateCycle()
+        }
     }
 }
 
@@ -52,8 +56,8 @@ struct UpdateCommands: Commands {
             if updates.enabled {
                 Button("Check for Updates…", action: updates.check)
                     .disabled(!updates.canCheck)
-                Toggle("Check Automatically", isOn: Binding(get: { updates.automatic }, set: updates.setAutomatic))
-                Toggle("Include Beta Updates", isOn: Binding(get: { updates.beta }, set: updates.setBeta))
+                Toggle("Check Automatically", isOn: $updates.checksAutomatically)
+                Toggle("Include Beta Updates", isOn: $updates.includesBeta)
             }
         }
     }
