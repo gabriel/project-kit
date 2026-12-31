@@ -26,7 +26,12 @@ def toolchain():
         match = re.search(r"Swift version (\d+)\.(\d+)", swift.stdout)
         if swift.returncode or not match or tuple(map(int, match.groups())) < (6, 3):
             continue
-        xcode = subprocess.check_output(["/usr/bin/xcodebuild", "-version"], env=env, text=True)
+        # Standalone Command Line Tools can supply Swift but not xcodebuild.
+        try:
+            xcode = subprocess.check_output(["/usr/bin/xcodebuild", "-version"], env=env,
+                                            text=True, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError:
+            continue
         print(xcode.strip(), swift.stdout.strip(), sep="\n")
         return developer, key(xcode, swift.stdout, os.getenv("TOOLCHAINS", ""), platform.machine())
     raise SystemExit("Select Xcode with Swift 6.3 or newer for SwiftDepot.")

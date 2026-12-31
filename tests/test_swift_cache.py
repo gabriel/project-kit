@@ -87,3 +87,12 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(values["DEVELOPER_DIR"], str(dev))
         self.assertEqual(values["SWIFTDEPOT_CACHE"], outputs["depot"])
         self.assertIn(outputs["toolchain"], values["PROJECT_KIT_XCODE_CACHE"])
+
+    def test_command_line_tools_do_not_hide_a_compatible_full_xcode(self):
+        developer = self.root / "Xcode.app/Contents/Developer"
+        replies = ["/Library/Developer/CommandLineTools", subprocess.CalledProcessError(1, "xcodebuild"),
+                   "Xcode 27\nBuild version ABC"]
+        with patch.dict(os.environ, {}, clear=True), patch.object(Path, "glob", return_value=[developer]), \
+                patch.object(cache.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "Swift version 6.3")), \
+                patch.object(cache.subprocess, "check_output", side_effect=replies):
+            self.assertEqual(cache.toolchain()[0], developer)
