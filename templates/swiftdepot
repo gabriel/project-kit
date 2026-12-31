@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+#MISE description="Restore pinned Swift packages or build and test with SwiftDepot"
+#MISE raw_args=true
+#MISE tools={"github:gabriel/swift-depot"={@TOOL@}}
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+KIND, SOURCE, SCHEME, LOCALS = @CONFIG@
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "@VERSION@"
+
+
+def main():
+    os.chdir(ROOT)
+    parser = argparse.ArgumentParser(prog="mise swiftdepot", description="Restore locked Swift packages.")
+    parser.add_argument("--offline", action="store_true", default=os.getenv("SWIFTDEPOT_OFFLINE") == "1",
+                        help="Require a previously validated graph for the restore")
+    parser.add_argument("--incremental", action="store_true", default=os.getenv("SWIFTDEPOT_INCREMENTAL") == "1",
+                        help="Reuse digests on a trusted private workspace with reliable file timestamps")
+    parser.add_argument("--json-stats", action="store_true", help="Print restore timing and cache statistics")
+    parser.add_argument("action", nargs="?", default="restore", choices=["restore", "build", "test", "resolve"])
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="Extra build or test arguments for Xcode or SwiftPM")
+    options = parser.parse_args()
+    package = KIND == "package"
+    target = ["--package-path", SOURCE] if package else ["-" + KIND, SOURCE, "-scheme", SCHEME]
+    if options.action in ("resolve", "restore") and options.args:
+        parser.error("Pass native arguments only after build or test.")
+    if options.action != "restore" and options.json_stats:
+        parser.error("--json-stats is only for restore.")
+    if options.action == "resolve":
+        if options.offline or options.incremental:
+            parser.error("Native resolution requires an online run without --incremental.")
+        command = ["swift", "package", *target, "resolve"] if package else [
+            "xcodebuild", *target, "-resolvePackageDependencies"]
+        os.execvp(command[0], command)
+
+    reserved = {"--package-path", "--scratch-path", "-project", "-workspace", "-scheme",
+                "-clonedSourcePackagesDirPath", "-resolvePackageDependencies"}
+    for arg in options.args:
+        if arg.split("=", 1)[0] in reserved:
+            parser.error(f"The SwiftDepot task manages {arg}.")
+
+    # A checkout can disable mise's task tool installation. In that case PATH
+    # may contain an unrelated version from the app's other build tasks.
+    try:
+        version = subprocess.check_output(["swiftdepot", "--version"], text=True).strip()
+    except FileNotFoundError:
+        version = None
+    if version != f"swiftdepot {VERSION}":
+        parser.error(f"Expected SwiftDepot {VERSION}. Run mise install --include-task-tools first.")
+
+    cache = Path(os.environ.get("SWIFTDEPOT_CACHE", Path.home() / "Library/Caches/swiftdepot")).expanduser()
+    scratch = Path(os.environ.get("SWIFTDEPOT_SCRATCH", ".build/swiftdepot/app")).expanduser()
+    command = ["swiftdepot", "--cache", cache, "--scratch", scratch]
+    if options.offline:
+        command.append("--offline")
+    if options.incremental:
+        command.append("--incremental")
+    if options.json_stats:
+        command.append("--json-stats")
+    if package:
+        command.extend(["package", SOURCE])
+        for path in LOCALS:
+            command.extend(["--local-package", path])
+    else:
+        command.extend(["xcode", SOURCE, "--scheme", SCHEME])
+    if options.action == "restore":
+        os.execvp(command[0], command)
+
+    packages = Path(subprocess.check_output(command, text=True).rstrip("\n"))
+    if not packages.is_absolute() or packages.resolve().parent != scratch.resolve() or not packages.is_dir():
+        raise ValueError("SwiftDepot returned an invalid package directory.")
+    if package:
+        command = ["swift", options.action, *target, "--scratch-path", packages,
+                   "--force-resolved-versions", *options.args]
+    else:
+        command = ["xcodebuild", *target, "-clonedSourcePackagesDirPath", packages,
+                   "-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates", *options.args, options.action]
+    os.execvp(command[0], command)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except (OSError, ValueError) as error:
+        sys.exit(f"SwiftDepot task failed: {error}")

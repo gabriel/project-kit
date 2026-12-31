@@ -7,7 +7,7 @@ raw_args = true
 run = "./project-kit new"
 
 [tasks.add]
-description = "Add a distribution task to an existing app"
+description = "Add a mise task to an existing app"
 raw_args = true
 run = "./project-kit add"
 

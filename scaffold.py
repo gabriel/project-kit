@@ -1,10 +1,11 @@
-"""Create standalone projects or add distribution tasks to existing checkouts."""
+"""Create standalone projects or add mise tasks to existing checkouts."""
 
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import tomllib
 
 from project import output, require, run
 import testflight
@@ -12,6 +13,9 @@ import testflight
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / "templates"
 PLATFORMS = {"mac": ["mac"], "ios": ["ios"], "apple": ["mac", "ios"]}
+MANIFESTS = {"project": (".xcodeproj", "project.pbxproj"),
+             "workspace": (".xcworkspace", "contents.xcworkspacedata"),
+             "package": (None, "Package.swift")}
 
 
 def starter_kind(value):
@@ -29,13 +33,21 @@ def add_commands(commands):
     new.add_argument("--no-swiftdepot", action="store_true",
                      help="Use native package resolution without SwiftDepot in an Apple starter")
 
-    add = commands.add_parser("add", help="Install a mise distribution task in an existing checkout")
+    add = commands.add_parser("add", help="Install a mise task in an existing checkout")
     kinds = add.add_subparsers(dest="kind", required=True)
     mac = kinds.add_parser("mac", help="Add mise beta for the existing release.toml workflow")
     mac.add_argument("--wrapper", type=Path, help="Run the publisher through this build wrapper")
     ios = kinds.add_parser("ios", help="Add mise testflight for an Xcode project or existing iOS tasks")
     testflight.add_source_arguments(ios, required=False)
-    for kind in (mac, ios):
+    depot = kinds.add_parser("swiftdepot", help="Add locked restores, builds and tests with SwiftDepot")
+    source = depot.add_mutually_exclusive_group()
+    source.add_argument("--project", type=Path, help="Relative path to an .xcodeproj")
+    source.add_argument("--workspace", type=Path, help="Relative path to an .xcworkspace")
+    source.add_argument("--package", type=Path, help="Relative directory containing Package.swift")
+    depot.add_argument("--scheme", help="Xcode scheme (defaults to the only shared scheme)")
+    depot.add_argument("--local-package", type=Path, action="append", default=[],
+                       help="Local dependency relative to the Swift package (repeat for each one)")
+    for kind in (mac, ios, depot):
         kind.add_argument("directory", nargs="?", type=Path, default=Path("."))
 
 
@@ -146,6 +158,60 @@ exec mise run ios-upload
 '''
 
 
+def swiftdepot_source(root, args):
+    for kind in MANIFESTS:
+        if source := getattr(args, kind):
+            return kind, source
+
+    def xcode_choices(directory):
+        return [(kind, path.relative_to(root)) for path in sorted(directory.iterdir())
+                for kind, (suffix, _) in MANIFESTS.items() if path.suffix == suffix and path.is_dir()]
+
+    # Also recognize layouts like app/Notes.xcodeproj. Never descend into
+    # .build, linked directories, or an .xcodeproj's internal workspace.
+    choices = xcode_choices(root)
+    if not choices:
+        for path in sorted(root.iterdir()):
+            if not path.name.startswith(".") and not path.is_symlink() and path.is_dir():
+                choices.extend(xcode_choices(path))
+    if (root / "Package.swift").is_file():
+        choices.append(("package", Path(".")))
+    require(len(choices) == 1, "Choose --project, --workspace or --package. Found: "
+            + (", ".join(f"--{kind} {shlex.quote(str(path))}" for kind, path in choices) or "no projects"))
+    return choices[0]
+
+
+def swiftdepot_task(root, args):
+    kind, source = swiftdepot_source(root, args)
+    suffix, manifest = MANIFESTS[kind]
+    path = root / source
+    require(not source.is_absolute() and ".." not in source.parts and not str(source).startswith("-")
+            and (not suffix or source.suffix == suffix) and (path / manifest).is_file()
+            and (path / manifest).resolve().is_relative_to(root),
+            f"Choose a relative {suffix or 'Swift package'} directory containing {manifest} in this checkout.")
+    scheme = args.scheme
+    if kind == "package":
+        require(scheme is None, "--scheme only applies to an Xcode project or workspace.")
+        for local in args.local_package:
+            file = path / local / "Package.swift"
+            require(not local.is_absolute() and not str(local).startswith("-") and file.is_file()
+                    and file.resolve().is_relative_to(root),
+                    f"Choose a local package inside the checkout relative to {source}: {local}")
+    else:
+        require(not args.local_package, "--local-package only applies to standalone Swift packages.")
+        if scheme is None:
+            schemes = sorted(p.stem for p in (path / "xcshareddata/xcschemes").glob("*.xcscheme"))
+            require(len(schemes) == 1, "Specify --scheme. Shared schemes: " + (", ".join(schemes) or "none"))
+            scheme = schemes[0]
+        require(scheme.strip() and not scheme.startswith("-"), "Choose a valid Xcode --scheme.")
+
+    pin = tomllib.loads((TEMPLATES / "apple/swiftdepot.toml").read_text())["tools"]["github:gabriel/swift-depot"]
+    tool = ", ".join(f"{key}={json.dumps(pin[key])}" for key in ("version", "checksum"))
+    config = (kind, str(source), scheme, list(map(str, args.local_package)))
+    task = (TEMPLATES / "swiftdepot").read_text()
+    return task.replace("@TOOL@", tool).replace("@VERSION@", pin["version"]).replace("@CONFIG@", repr(config))
+
+
 def local_tasks(root):
     # Even with --local, mise includes tasks from ancestor directories.
     # Never adopt an archive or upload task from a different project.
@@ -162,17 +228,20 @@ def local_tasks(root):
 def add(args):
     root = args.directory.expanduser().resolve()
     require(root.is_dir(), f"Missing checkout at {root}.")
-    task = "beta" if args.kind == "mac" else "testflight"
+    task = {"mac": "beta", "ios": "testflight", "swiftdepot": "swiftdepot"}[args.kind]
     tasks = local_tasks(root)
     require(task not in tasks, f"mise {task} already exists. Leaving the checkout unchanged.")
-    body = mac_task(root, args) if args.kind == "mac" else ios_task(root, args, tasks)
+    if args.kind == "swiftdepot":
+        body = swiftdepot_task(root, args)
+    else:
+        body = "#!/bin/sh\n" + (mac_task(root, args) if args.kind == "mac" else ios_task(root, args, tasks))
     folder = root / "mise-tasks"
     require(not folder.is_symlink(), "Refusing to write through a mise-tasks symlink.")
     folder.mkdir(exist_ok=True)
     path = folder / task
     with path.open("x") as file:
         try:
-            file.write("#!/bin/sh\n" + body)
+            file.write(body)
             file.flush()
             os.fchmod(file.fileno(), 0o755)
             require(local_tasks(root).get(task) == path,
