@@ -25,10 +25,13 @@ def main():
     parser.add_argument("--incremental", action="store_true", default=os.getenv("SWIFTDEPOT_INCREMENTAL") == "1",
                         help="Reuse digests on a trusted private workspace with reliable file timestamps")
     parser.add_argument("--json-stats", action="store_true", help="Print restore timing and cache statistics")
-    parser.add_argument("action", nargs="?", default="restore", choices=["restore", "build", "test", "resolve"])
+    package = KIND == "package"
+    actions = ["restore", "build", "test", "resolve"]
+    if not package:
+        actions.extend(["build-for-testing", "test-without-building"])
+    parser.add_argument("action", nargs="?", default="restore", choices=actions)
     parser.add_argument("args", nargs=argparse.REMAINDER, help="Extra build or test arguments for Xcode or SwiftPM")
     options = parser.parse_args()
-    package = KIND == "package"
     target = ["--package-path", SOURCE] if package else ["-" + KIND, SOURCE, "-scheme", SCHEME]
     if options.action in ("resolve", "restore") and options.args:
         parser.error("Pass native arguments only after build or test.")

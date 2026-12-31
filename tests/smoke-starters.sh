@@ -18,9 +18,12 @@ if [[ $# -gt 0 ]]; then
   test "$("$tool" --version)" = "project-kit $version"
 fi
 cd "$work"
-"$tool" new apple "$work/Apple app" --name Notes --bundle-id org.example.Notes
+"$tool" ci vm test-guest --base clean-xcode | grep 'clone clean-xcode test-guest'
+"$tool" ci runner example/Notes --runner tart-public --slots 2 | grep 'Notes-isolated-account,tart-public'
+"$tool" new apple "$work/Apple app" --name Notes --bundle-id org.example.Notes --ci
 (
   cd "$work/Apple app"
+  grep -q 'swift-cache: true' .github/workflows/ci.yml
   mise install
   test "$(mise exec -- swiftdepot --version)" = "swiftdepot 0.2.3"
   # Keep fixture repositories and version fingerprints out of the user's SwiftPM cache.
@@ -115,6 +118,8 @@ import DepotKit
     -destination 'generic/platform=macOS' -derivedDataPath .build/adopted CODE_SIGNING_ALLOWED=NO
   test -x .build/adopted/Build/Products/Debug/Notes.app/Contents/MacOS/Notes
   "$tool" add swiftdepot Core
+  "$tool" add ci Core --tasks swiftdepot
+  grep -q 'tasks: swiftdepot' Core/.github/workflows/ci.yml
   (cd Core && mise swiftdepot --offline test)
   test ! -e "$shared"
   git diff --exit-code
@@ -140,6 +145,8 @@ import DepotKit
 "$tool" new rust "$work/greet"
 (
   cd "$work/greet"
+  "$tool" add ci
+  grep -q 'runner: ubuntu-24.04' .github/workflows/ci.yml
   mise install
   mise setup
   mise build

@@ -299,12 +299,18 @@ class AdoptedPackages(unittest.TestCase):
         _, (depot, build) = self.invoke("test", **env)
         self.assertIn(str(output / "swiftdepot/app"), depot)
         self.assertIn(str(output / "xcode"), build)
+        for action in ("build-for-testing", "test-without-building"):
+            _, (prepared, step) = self.invoke(action, **env)
+            self.assertEqual(prepared, depot)
+            self.assertEqual(step, [*build[:-1], action])
 
     def test_package_with_local_dependencies_and_restore_for_existing_scripts(self):
         for directory in ("Library", "Shared Kit", "Extras"):
             (self.root / directory).mkdir()
             (self.root / directory / "Package.swift").touch()
         self.add("--package", "Library", "--local-package", "../Shared Kit", "--local-package", "../Extras")
+        _, calls = self.invoke("build-for-testing", status=2)
+        self.assertEqual(calls, [])
         result, (restore,) = self.invoke()
         self.assertEqual(result.stdout, self.packages + "\n")
         self.assertEqual(restore[-6:], ["package", "Library", "--local-package", "../Shared Kit",

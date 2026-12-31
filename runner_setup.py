@@ -11,6 +11,8 @@ import shlex
 import subprocess
 import tempfile
 
+POOLS = ("tart-public", "tart-private")
+
 
 # Installed as a standalone hook. The trust policy must be independent of
 # files and environment variables supplied by the caller's checkout.
@@ -35,13 +37,25 @@ esac
 '''
 
 
-def guard(repo, actor, workflow, branch):
-    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*", repo):
+def policy_arguments(parser):
+    parser.add_argument("--actor", help="Trusted GitHub login, defaults to the repository owner")
+    parser.add_argument("--workflow", default="ci.yml", help="Caller workflow filename")
+    parser.add_argument("--branch", default="main", help="Default branch")
+
+
+def validate(repo, actor, workflow, branch):
+    if repo is not None and not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*", repo):
         raise SystemExit("Supply OWNER/REPOSITORY.")
-    if not re.fullmatch(r"[A-Za-z0-9-]+", actor) or not re.fullmatch(r"[\w.-]+\.ya?ml", workflow, re.ASCII):
+    if ((actor is not None and not re.fullmatch(r"[A-Za-z0-9-]+", actor))
+            or not re.fullmatch(r"\w[\w.-]*\.ya?ml", workflow, re.ASCII)):
         raise SystemExit("Supply a trusted login and a workflow filename.")
-    if not re.fullmatch(r"[\w./-]+", branch, re.ASCII):
+    if (not re.fullmatch(r"[\w./-]+", branch, re.ASCII) or ".." in branch or branch.startswith("-")
+            or branch.endswith(".") or any(not p or p.startswith(".") or p.endswith(".lock") for p in branch.split("/"))):
         raise SystemExit("Supply the default branch name.")
+
+
+def guard(repo, actor, workflow, branch):
+    validate(repo, actor, workflow, branch)
     settings = dict(repo=repo, actor=actor, workflow=workflow, branch=branch)
     header = "".join(f"{key}={shlex.quote(value)}\n" for key, value in settings.items())
     return ("#!/bin/bash\nset -euo pipefail\n" + header + GUARD).encode()
@@ -54,7 +68,7 @@ def write(path, data, mode):
     os.replace(file.name, path)
 
 
-def configure(directory, home, repo, hook, *, keep_storage=False):
+def configure(directory, home, repo, hook, *, keep_storage=False, cache_root=None, capacity=None):
     # The official runner writes a UTF-8 BOM on macOS.
     registration = json.loads((directory / ".runner").read_bytes())
     if registration.get("gitHubUrl", "").rstrip("/") != f"https://github.com/{repo}":
@@ -71,6 +85,8 @@ def configure(directory, home, repo, hook, *, keep_storage=False):
 
     guard_path = directory / "runner-ci-guard.sh"
     settings = {"ACTIONS_RUNNER_HOOK_JOB_STARTED": str(guard_path)}
+    if cache_root:
+        settings["PROJECT_KIT_CACHE_ROOT"] = str(cache_root)
     if not keep_storage:
         cache = home / "Library/Caches" / (repo.split("/")[1].lower() + "-ci")
         settings.update(BUILDS_ROOT=str(cache / "Builds"), MISE_DATA_DIR=str(cache / "mise"),
@@ -87,6 +103,8 @@ def configure(directory, home, repo, hook, *, keep_storage=False):
     if not keep_storage:
         for subdir in ("Builds", "mise", "cache"):
             (cache / subdir).mkdir(parents=True, mode=0o700, exist_ok=True)
+    if capacity is not None:
+        write(directory / "runner_capacity.py", capacity, 0o500)
     write(guard_path, hook, 0o700)
     if not active:
         env.update(settings)
@@ -99,9 +117,7 @@ def configure(directory, home, repo, hook, *, keep_storage=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", help="OWNER/REPOSITORY")
-    parser.add_argument("--actor", help="Trusted GitHub login, defaults to the repository owner")
-    parser.add_argument("--workflow", default="ci.yml", help="Caller workflow filename")
-    parser.add_argument("--branch", default="main", help="Default branch")
+    policy_arguments(parser)
     parser.add_argument("--keep-storage", action="store_true",
                         help="Preserve the runner's existing build and mise storage settings")
     args = parser.parse_args()

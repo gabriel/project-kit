@@ -59,6 +59,25 @@ target the Mac and iOS Simulator individually. `mise test` exercises the Swift
 package in `Core/` without launching the app. For Rust, edit `src/main.rs`,
 run `mise dev Ada` to pass an argument and use `mise test` for the Cargo tests.
 
+## GitHub Actions
+
+Include a pinned build and test workflow with `--ci`, or add it to a trusted
+checkout that already defines `mise build` and `mise test`.
+
+```sh
+project-kit new apple Sketch --ci
+project-kit add ci Notes
+```
+
+Review and commit `.github/workflows/ci.yml`. Apple projects run on hosted
+macOS and Rust starters on Ubuntu. New Apple starters with SwiftDepot reuse
+package downloads and report fetches in the job summary. For cross-repository
+reuse, configure trusted builds on the same Mac to share SwiftDepot's store
+and Xcode's compilation cache. Every runner gets its own build directory.
+
+See [GitHub Actions, caches and Tart](docs/ci.md) for existing Swift packages,
+GUI tests, host and guest setup, and how to measure cache reuse.
+
 ## Swift packages in Apple apps
 
 New Mac, iOS and shared Apple projects use [SwiftDepot 0.2.3](https://github.com/gabriel/swift-depot/releases/tag/v0.2.3).
@@ -121,6 +140,8 @@ native build or test arguments after it.
 ```sh
 mise swiftdepot build -- -configuration Debug -destination 'generic/platform=iOS Simulator'
 mise swiftdepot --offline build -- -destination 'platform=macOS'
+mise swiftdepot build-for-testing -- -destination 'platform=macOS'
+mise swiftdepot test-without-building -- -destination 'platform=macOS'
 mise swiftdepot test -- --filter ParserTests   # standalone Swift package
 mise swiftdepot --incremental build
 ```
@@ -231,6 +252,7 @@ project-kit add ios Pocket --project app/Pocket.xcodeproj --scheme Pocket --bund
 ## Project Kit development
 
 In a source checkout, `mise new` and `mise add` run the local `./project-kit`.
+The `mise build` alias packages the committed CLI for the reusable workflow.
 Run `mise test` for the Python suite and Swift type check. Run `mise smoke`
 on a Mac to generate temporary Apple and Rust projects, compile both, run
 their tests and verify the locally signed beta. Neither command uploads an app.

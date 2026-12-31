@@ -6,6 +6,16 @@ on:
 permissions:
   contents: read
 jobs:
+  # Exercise the same workflow and task names as a generated macOS caller.
+  tests:
+    uses: ./.github/workflows/runner-ci.yml
+    with:
+      repository: ${{ github.repository }}
+      app: ProjectKit
+      runner: macos-26
+      tasks: mise
+      swift-cache: true
+      timeout-minutes: 10
   check:
     runs-on: macos-26
     timeout-minutes: 10
@@ -20,7 +30,6 @@ jobs:
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.8
-      - run: mise test
       - run: mise package
       - name: Smoke test generated starters
         run: mise smoke "dist/project-kit-$(cat VERSION).tar.gz"

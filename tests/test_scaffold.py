@@ -215,3 +215,73 @@ class ScaffoldTests(unittest.TestCase):
         self.invoke("add", "ios", *options)
         subprocess.run(["mise", "testflight", "--archive-only"], cwd=self.root, env=self.env, check=True, timeout=20)
         self.assertEqual((self.root / "calls").read_text().splitlines(), ["testflight", *options, "--archive-only"])
+
+    def test_new_ci_is_opt_in_and_pins_a_hosted_build_for_each_starter(self):
+        self.invoke("new", "mac", "App")
+        self.assertFalse((self.root / "App/.github").exists())
+        for kind, runner, cache, options in [
+            ("apple", "macos-26", "true", []), ("mac", "macos-26", "true", []),
+            ("ios", "macos-26", "false", ["--no-swiftdepot"]), ("rust", "ubuntu-24.04", "false", []),
+        ]:
+            with self.subTest(kind=kind):
+                self.invoke("new", kind, kind, "--ci", *options)
+                body = (self.root / kind / ".github/workflows/ci.yml").read_text()
+                self.assertIn("contents: read", body)
+                self.assertRegex(body, r"uses: gabriel/project-kit/\.github/workflows/runner-ci\.yml@[0-9a-f]{40}\n")
+                self.assertIn("repository: ${{ github.repository }}", body)
+                self.assertIn(f"runner: {runner}", body)
+                self.assertIn(f"swift-cache: {cache}", body)
+                self.assertNotRegex(body, r"@[A-Z_]+@|secrets|self-hosted")
+
+    @unittest.skipUnless(shutil.which("mise"), "requires mise")
+    def test_add_ci_detects_apple_rust_and_standalone_packages(self):
+        self.env["MISE_TRUSTED_CONFIG_PATHS"] = str(self.root.resolve())
+        for kind, runner in (("apple", "macos-26"), ("rust", "ubuntu-24.04")):
+            self.invoke("new", kind, kind)
+            self.invoke("add", "ci", kind)
+            workflow = self.root / kind / ".github/workflows/ci.yml"
+            body = workflow.read_text()
+            self.assertIn(f"runner: {runner}", body)
+            self.assertIn("swift-cache: " + ("true" if kind == "apple" else "false"), body)
+            self.invoke("add", "ci", kind, "--runner", "macos-26", ok=False)
+            self.assertEqual(workflow.read_text(), body)
+
+        (self.root / "Package.swift").touch()
+        self.invoke("add", "swiftdepot")
+        self.invoke("add", "ci", "--tasks", "swiftdepot", "--no-swift-cache", ok=False)
+        self.invoke("add", "ci", "--tasks", "swiftdepot", "--no-hosted-cache")
+        package = (self.root / ".github/workflows/ci.yml").read_text()
+        self.assertIn("tasks: swiftdepot", package)
+        self.assertIn("swift-cache: true", package)
+        self.assertIn("hosted-cache: false", package)
+
+    @unittest.skipUnless(shutil.which("mise"), "requires mise")
+    def test_add_ci_preserves_gui_tasks_and_quotes_a_custom_workflow(self):
+        config = self.root / "mise.toml"
+        original = '[tasks.compile]\nalias = "ci-build"\nrun = "false"\n[tasks.ci-test]\nrun = "false"\n'
+        config.write_text(original)
+        self.invoke("add", "ci", "--tasks", "gui", "--app", "My Notes", "--runner", "tart-private",
+                    "--repo", "example/notes", "--actor", "maintainer", "--branch", "on", "--workflow", "mac.yaml",
+                    "--swift-cache")
+        workflow = (self.root / ".github/workflows/mac.yaml").read_text()
+        for field in ('branches: ["on"]', 'app: "My Notes"', 'actor: "maintainer"', 'repository: "example/notes"',
+                      "runner: tart-private", "tasks: gui", "swift-cache: true"):
+            self.assertIn(field, workflow)
+        self.assertEqual(config.read_text(), original)
+
+    @unittest.skipUnless(shutil.which("mise"), "requires mise")
+    def test_ci_rejects_missing_tasks_invalid_combinations_and_symlinks_before_writing(self):
+        config = self.root / "mise.toml"
+        config.write_text('[tasks]\nbuild = "true"\ntest = "true"\n')
+        for options in (["--tasks", "swiftdepot"], ["--actor", "user"], ["--runner", "tart-public"],
+                        ["--workflow", "../other.yml"], ["--branch", "main\nnext"], ["--app", "${{ github.token }}"],
+                        ["--runner", "ubuntu-24.04", "--swift-cache"], ["--repo", "team/notes\njob: test"]):
+            with self.subTest(options=options):
+                self.invoke("add", "ci", *options, ok=False)
+                self.assertFalse((self.root / ".github").exists())
+        child = self.root / "child"
+        child.mkdir()
+        self.assertIn("Missing local mise tasks", self.invoke("add", "ci", child, ok=False).stderr)
+        (self.root / ".github").symlink_to(child)
+        self.assertIn("symlink", self.invoke("add", "ci", ok=False).stderr)
+        self.assertFalse(list(child.iterdir()))

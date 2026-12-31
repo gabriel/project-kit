@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 import tomllib
 
 from apple import keychain, sign_sparkle
+import ci_setup
 from debug import debug_identity
 import debug_app
 import runner_ci
@@ -44,12 +45,15 @@ def main():
   project-kit new apple Sketch
   project-kit new rust note-tool
   project-kit add swiftdepot Notes
+  project-kit add ci Notes
+  project-kit ci vm notes-ci --base clean-xcode
 
 Run mise build and mise test in the new directory.
 Use project-kit COMMAND --help for command options.""")
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {version}")
     commands = parser.add_subparsers(dest="action", title="commands", metavar="COMMAND")
     scaffold.add_commands(commands)
+    ci_setup.add_commands(commands)
     testflight.add_arguments(commands.add_parser("testflight", help="Archive and upload an internal iOS build"))
     for action, description in (
         ("beta", "Build and publish a Mac beta using release.toml"),
@@ -85,6 +89,8 @@ Use project-kit COMMAND --help for command options.""")
         return scaffold.create(args)
     if args.action == "add":
         return scaffold.add(args)
+    if args.action == "ci":
+        return args.setup(args)
     if args.action == "testflight":
         return testflight.upload(args)
     if args.action == "keychain":
