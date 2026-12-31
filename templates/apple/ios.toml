@@ -4,7 +4,7 @@ description = "Build for the iOS Simulator"
 depends = ["setup"]
 run = '''
 python3 -B scripts/packages.py ios -quiet -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/ios CODE_SIGNING_ALLOWED=NO build
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "${PROJECT_KIT_BUILD_DIR:-.build}/ios" CODE_SIGNING_ALLOWED=NO build
 '''
 
 [tasks.testflight]

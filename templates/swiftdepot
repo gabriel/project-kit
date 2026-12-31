@@ -3,6 +3,7 @@
 #MISE raw_args=true
 #MISE tools={"github:gabriel/swift-depot"={@TOOL@}}
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,6 +12,9 @@ import sys
 KIND, SOURCE, SCHEME, LOCALS = @CONFIG@
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "@VERSION@"
+
+
+# @SWIFT_BUILD@
 
 
 def main():
@@ -53,7 +57,8 @@ def main():
         parser.error(f"Expected SwiftDepot {VERSION}. Run mise install --include-task-tools first.")
 
     cache = Path(os.environ.get("SWIFTDEPOT_CACHE", Path.home() / "Library/Caches/swiftdepot")).expanduser()
-    scratch = Path(os.environ.get("SWIFTDEPOT_SCRATCH", ".build/swiftdepot/app")).expanduser()
+    build = Path(os.environ.get("PROJECT_KIT_BUILD_DIR", ".build"))
+    scratch = Path(os.environ.get("SWIFTDEPOT_SCRATCH", build / "swiftdepot/app")).expanduser()
     command = ["swiftdepot", "--cache", cache, "--scratch", scratch]
     if options.offline:
         command.append("--offline")
@@ -67,18 +72,22 @@ def main():
             command.extend(["--local-package", path])
     else:
         command.extend(["xcode", SOURCE, "--scheme", SCHEME])
-    if options.action == "restore":
+    if options.action == "restore" and (options.json_stats or not os.getenv("GITHUB_STEP_SUMMARY")):
         os.execvp(command[0], command)
 
-    packages = Path(subprocess.check_output(command, text=True).rstrip("\n"))
-    if not packages.is_absolute() or packages.resolve().parent != scratch.resolve() or not packages.is_dir():
-        raise ValueError("SwiftDepot returned an invalid package directory.")
+    packages = restore_packages(command, scratch, KIND)
+    if options.action == "restore":
+        return print(packages)
     if package:
         command = ["swift", options.action, *target, "--scratch-path", packages,
                    "--force-resolved-versions", *options.args]
     else:
+        derived = []
+        if os.getenv("PROJECT_KIT_BUILD_DIR") and "-derivedDataPath" not in options.args:
+            derived = ["-derivedDataPath", build / "xcode"]
         command = ["xcodebuild", *target, "-clonedSourcePackagesDirPath", packages,
-                   "-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates", *options.args, options.action]
+                   "-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates", *derived,
+                   *compiler_cache(SOURCE, packages), *options.args, options.action]
     os.execvp(command[0], command)
 
 
@@ -87,5 +96,5 @@ if __name__ == "__main__":
         main()
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError) as error:
         sys.exit(f"SwiftDepot task failed: {error}")

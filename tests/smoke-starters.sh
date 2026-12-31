@@ -3,6 +3,7 @@
 set -euo pipefail
 unset MAC_DEVELOPER_ID MAC_NOTARY_PROFILE IOS_TEAM IOS_BUILD_NUMBER CARGO_TARGET_DIR
 unset PROJECT_KIT_SWIFTDEPOT SWIFTDEPOT_OFFLINE SWIFTDEPOT_SCRATCH SWIFTDEPOT_INCREMENTAL
+unset PROJECT_KIT_XCODE_CACHE PROJECT_KIT_BUILD_DIR
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export SWIFTDEPOT_CACHE="$work/shared cache"
@@ -77,8 +78,27 @@ import DepotKit
   test "$(git ls-files -o --exclude-standard -- Core/Package.resolved)" = Core/Package.resolved
   test ! -e "$shared"
   run_with_fixture test
+  export PROJECT_KIT_XCODE_CACHE="$work/compilation cache"
   run_with_fixture mac-build
+  test -n "$(find "$PROJECT_KIT_XCODE_CACHE" -type f -print -quit)"
   test ! -e "$shared"
+  # Different app, same library. With no Git rewrite, only the shared store
+  # can supply the pin. A new graph can still require native validation.
+  (
+    "$tool" new mac "$work/Second"
+    cp Core/Package.swift Core/Package.resolved "$work/Second/Core/"
+    cp Core/Sources/AppCore/Counter.swift "$work/Second/Core/Sources/AppCore/"
+    cd "$work/Second"
+    export GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$work/second-summary"
+    export PROJECT_KIT_BUILD_DIR="$work/second build"
+    mise build
+    test -x "$PROJECT_KIT_BUILD_DIR/mac/Build/Products/Debug/Second.app/Contents/MacOS/Second"
+    grep -q 'fetched 0/1 pins' "$GITHUB_STEP_SUMMARY"
+    SWIFTDEPOT_OFFLINE=1 SWIFTDEPOT_INCREMENTAL=1 mise mac-build
+    grep -q 'workspace_hit' "$GITHUB_STEP_SUMMARY"
+    cmp Core/Package.resolved "$work/Apple app/Core/Package.resolved"
+    test ! -e .build/swiftdepot
+  )
   # Repeat without the local Git rewrite or the original writable workspaces.
   git add .
   git -c user.name=Test -c user.email=test@example.invalid commit -qm "Test app"
@@ -110,7 +130,8 @@ import DepotKit
 ' -e '/- package: AppCore/a\
       - package: DepotKit
 ' project.yml
-  run_with_fixture mac-build
+  # Simulate first use on a developer Mac. Actions only consumes committed locks.
+  GITHUB_ACTIONS=false run_with_fixture mac-build
   test ! -e Core/Package.resolved
   test "$(plutil -extract pins.0.state.revision raw "$shared")" = "$revision"
   test "$(git ls-files -o --exclude-standard -- "$shared")" = "$shared"

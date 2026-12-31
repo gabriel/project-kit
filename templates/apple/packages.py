@@ -14,10 +14,13 @@ SCHEME = "@NAME@"
 CORE = Path("Core")
 CORE_LOCK = CORE / "Package.resolved"
 APP_LOCK = PROJECT / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-BUILD = Path(".build/swiftdepot")
+BUILD = Path(os.getenv("PROJECT_KIT_BUILD_DIR") or ".build") / "swiftdepot"
 CACHE = Path(os.environ.get("SWIFTDEPOT_CACHE", Path.home() / "Library/Caches/swiftdepot"))
 ENABLED = os.environ.get("PROJECT_KIT_SWIFTDEPOT", "@DEPOT_DEFAULT@") != "0"
 OFFLINE = os.environ.get("SWIFTDEPOT_OFFLINE") == "1"
+
+
+# @SWIFT_BUILD@
 
 
 def core_only():
@@ -48,7 +51,9 @@ def native_resolve(lock):
 def prepare(lock, refresh=False):
     if lock.is_symlink() or (lock.exists() and not lock.is_file()):
         raise ValueError(f"Expected a regular lockfile at {lock}.")
-    if not refresh and (lock.exists() or OFFLINE):
+    if not refresh and (lock.exists() or OFFLINE or os.getenv("GITHUB_ACTIONS") == "true"):
+        # CI only consumes committed locks. SwiftDepot's locked resolver
+        # can also verify the absence of pins for a local-only project.
         return
 
     if lock == APP_LOCK and not lock.exists() and core_only():
@@ -92,18 +97,20 @@ def restore(target):
     command = ["swiftdepot", "--cache", CACHE, "--scratch", scratch]
     if OFFLINE:
         command.append("--offline")
-    output = subprocess.check_output([*command, *selector], text=True)
-    path = Path(output.rstrip("\n"))
-    if not path.is_absolute() or path.resolve().parent != scratch.resolve() or not path.is_dir():
-        raise ValueError("SwiftDepot returned an invalid package directory.")
-    return path
+    if os.getenv("SWIFTDEPOT_INCREMENTAL") == "1" and target in ("mac", "ios", "test"):
+        command.append("--incremental")
+    return restore_packages([*command, *selector], scratch, target)
 
 
 def xcode_args(target):
     if not ENABLED:
         return []
-    return ["-clonedSourcePackagesDirPath", restore(target),
-            "-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates"]
+    packages = restore(target)
+    flags = ["-clonedSourcePackagesDirPath", packages,
+             "-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates"]
+    if target in ("mac", "ios"):
+        flags += compiler_cache(PROJECT, packages)
+    return flags
 
 
 def main(target, *arguments):

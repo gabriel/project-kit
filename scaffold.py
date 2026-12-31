@@ -51,6 +51,12 @@ def add_commands(commands):
         kind.add_argument("directory", nargs="?", type=Path, default=Path("."))
 
 
+def swift_script(template):
+    # Both generated scripts must still work without Project Kit installed.
+    shared = (TEMPLATES / "swift_build.py").read_text().strip()
+    return template.read_text().replace("# @SWIFT_BUILD@", shared)
+
+
 def apple_files(name, bundle_id, platforms, swiftdepot=True):
     root = TEMPLATES / "apple"
     bundle_id = bundle_id or "com.example." + name
@@ -69,7 +75,7 @@ def apple_files(name, bundle_id, platforms, swiftdepot=True):
         "Core/Tests/AppCoreTests/CounterTests.swift", "README.md", "mise.toml",
     )}
     files[".gitignore"] = (root / "gitignore").read_text()
-    files["scripts/packages.py"] = (root / "packages.py").read_text()
+    files["scripts/packages.py"] = swift_script(root / "packages.py")
     if swiftdepot:
         files["mise.toml"] += (root / "swiftdepot.toml").read_text()
         files["README.md"] += (root / "swiftdepot.md").read_text()
@@ -208,7 +214,7 @@ def swiftdepot_task(root, args):
     pin = tomllib.loads((TEMPLATES / "apple/swiftdepot.toml").read_text())["tools"]["github:gabriel/swift-depot"]
     tool = ", ".join(f"{key}={json.dumps(pin[key])}" for key in ("version", "checksum"))
     config = (kind, str(source), scheme, list(map(str, args.local_package)))
-    task = (TEMPLATES / "swiftdepot").read_text()
+    task = swift_script(TEMPLATES / "swiftdepot")
     return task.replace("@TOOL@", tool).replace("@VERSION@", pin["version"]).replace("@CONFIG@", repr(config))
 
 

@@ -4,7 +4,7 @@ description = "Build the Mac app with an ad hoc signature"
 depends = ["setup"]
 run = '''
 python3 -B scripts/packages.py mac -quiet -configuration Debug \
-  -destination 'generic/platform=macOS' -derivedDataPath .build/mac CODE_SIGN_IDENTITY=- build
+  -destination 'generic/platform=macOS' -derivedDataPath "${PROJECT_KIT_BUILD_DIR:-.build}/mac" CODE_SIGN_IDENTITY=- build
 '''
 
 [tasks.beta]
