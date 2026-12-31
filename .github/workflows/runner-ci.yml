@@ -1,4 +1,4 @@
-name: Mac mini CI
+name: Project Kit CI
 
 on:
   workflow_call:
@@ -14,6 +14,18 @@ on:
       actor:
         description: Trusted GitHub login (defaults to the repository owner)
         type: string
+      runner:
+        description: macos-26, ubuntu-24.04, tart-public, tart-private or the original mini
+        type: string
+        default: mini
+      tasks:
+        description: mise (build and test), swiftdepot (standalone package) or gui (ci-build and ci-test)
+        type: string
+        default: gui
+      swift-cache:
+        description: Select Swift 6.3+ and prepare shared SwiftDepot and Xcode caches
+        type: boolean
+        default: false
       snapshots:
         description: Optional artifact name and subdirectory of dist containing test window PNGs
         type: string
@@ -40,17 +52,36 @@ jobs:
     # Mac mini enforces the trust policy even if a PR edits its workflow.
     runs-on: >-
       ${{ fromJSON(
+        (inputs.runner == 'mini' ||
+         (inputs.runner == 'tart-public' && github.event.repository.visibility == 'public') ||
+         (inputs.runner == 'tart-private' && github.event.repository.visibility == 'private')) &&
         github.repository == inputs.repository &&
         github.actor == (inputs.actor || github.repository_owner) &&
+        github.triggering_actor == (inputs.actor || github.repository_owner) &&
         ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
          (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/')) ||
          (github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.user.login == (inputs.actor || github.repository_owner))) &&
-        format('["self-hosted", "macOS", "ARM64", "runner-ci", "{0}-isolated-account"]', github.event.repository.name) ||
+        (inputs.runner == 'mini' &&
+         format('["self-hosted", "macOS", "ARM64", "runner-ci", "{0}-isolated-account"]', github.event.repository.name) ||
+         format('["self-hosted", "macOS", "ARM64", "runner-ci", "{0}-isolated-account", "{1}"]', github.event.repository.name, inputs.runner)) ||
+        inputs.runner == 'ubuntu-24.04' && '["ubuntu-24.04"]' ||
         '["macos-26"]') }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
+      - name: Reject inconsistent runner and task settings
+        if: >-
+          ${{ !contains(fromJSON('["mini","macos-26","ubuntu-24.04","tart-public","tart-private"]'), inputs.runner) ||
+              !contains(fromJSON('["mise","gui","swiftdepot"]'), inputs.tasks) ||
+              (inputs.runner == 'tart-public' && github.event.repository.visibility != 'public') ||
+              (inputs.runner == 'tart-private' && github.event.repository.visibility != 'private') ||
+              (inputs.runner == 'ubuntu-24.04' && (inputs.swift-cache || inputs.tasks != 'mise')) ||
+              (inputs.runner == 'macos-26' && inputs.tasks == 'gui') ||
+              (inputs.tasks != 'gui' && (inputs.snapshots != '' || inputs.snapshot-failures != '')) }}
+        run: |
+          echo "Check the runner, repository visibility, tasks and cache settings in your caller workflow." >&2
+          exit 1
       - name: Check the runner-ci graphical login and prepare build storage
         if: runner.environment == 'self-hosted'
         # A local action path in a called workflow would point to the caller's checkout.
@@ -65,11 +96,21 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - uses: gabriel/project-kit/swift-cache@3d009d8a8256116fa5734e4054d908e63ecf557f
+        if: inputs.swift-cache || inputs.tasks == 'swiftdepot'
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.8
           cache: ${{ runner.environment != 'self-hosted' }}
+          install_args: ${{ inputs.tasks == 'swiftdepot' && '--include-task-tools' || '' }}
+      - name: Build
+        if: inputs.tasks != 'gui'
+        run: ${{ inputs.tasks == 'swiftdepot' && 'mise run swiftdepot build' || 'mise run build' }}
+      - name: Run tests
+        if: inputs.tasks != 'gui'
+        run: ${{ inputs.tasks == 'swiftdepot' && 'mise run swiftdepot test' || 'mise run test' }}
       - name: Build the app and compile its tests
+        if: inputs.tasks == 'gui'
         env:
           PROJECT_KIT_RUNNER: ${{ runner.environment }}
           # Keep the existing app build scripts working during migration.
@@ -77,7 +118,7 @@ jobs:
         run: mise ci-build
       - name: Run macOS app tests
         id: gui
-        if: runner.environment == 'self-hosted'
+        if: inputs.tasks == 'gui' && runner.environment == 'self-hosted'
         # Lock the login session before taking any app-specific build locks.
         run: runner-ci-session mise ci-test
       - name: Save test windows
