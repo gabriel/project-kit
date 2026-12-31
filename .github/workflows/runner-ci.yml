@@ -26,6 +26,10 @@ on:
         description: Select Swift 6.3+ and prepare shared SwiftDepot and Xcode caches
         type: boolean
         default: false
+      hosted-cache:
+        description: Allow GitHub to cache public SwiftDepot downloads on hosted runners
+        type: boolean
+        default: true
       snapshots:
         description: Optional artifact name and subdirectory of dist containing test window PNGs
         type: string
@@ -96,8 +100,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: gabriel/project-kit/swift-cache@3d009d8a8256116fa5734e4054d908e63ecf557f
+      - uses: gabriel/project-kit/swift-cache@c8459cf3b445b102a4a360a4d54f89c692206b17
         if: inputs.swift-cache || inputs.tasks == 'swiftdepot'
+        with:
+          hosted-cache: ${{ inputs.hosted-cache }}
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: 2026.8.8
