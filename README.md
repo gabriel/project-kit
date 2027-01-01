@@ -59,6 +59,25 @@ target the Mac and iOS Simulator individually. `mise test` exercises the Swift
 package in `Core/` without launching the app. For Rust, edit `src/main.rs`,
 run `mise dev Ada` to pass an argument and use `mise test` for the Cargo tests.
 
+## GitHub Actions
+
+Include a pinned build and test workflow with `--ci`, or add it to a trusted
+checkout that already defines `mise build` and `mise test`.
+
+```sh
+project-kit new apple Sketch --ci
+project-kit add ci Notes
+```
+
+Review and commit `.github/workflows/ci.yml`. Apple projects run on hosted
+macOS and Rust starters on Ubuntu. New Apple starters with SwiftDepot reuse
+package downloads and report fetches in the job summary. For cross-repository
+reuse, configure trusted builds on the same Mac to share SwiftDepot's store
+and Xcode's compilation cache. Every runner gets its own build directory.
+
+See [GitHub Actions, caches and Tart](docs/ci.md) for existing Swift packages,
+GUI tests, host and guest setup, and how to measure cache reuse.
+
 ## Swift packages in Apple apps
 
 New Mac, iOS and shared Apple projects use [SwiftDepot 0.2.3](https://github.com/gabriel/swift-depot/releases/tag/v0.2.3).
@@ -121,6 +140,8 @@ native build or test arguments after it.
 ```sh
 mise swiftdepot build -- -configuration Debug -destination 'generic/platform=iOS Simulator'
 mise swiftdepot --offline build -- -destination 'platform=macOS'
+mise swiftdepot build-for-testing -- -destination 'platform=macOS'
+mise swiftdepot test-without-building -- -destination 'platform=macOS'
 mise swiftdepot test -- --filter ParserTests   # standalone Swift package
 mise swiftdepot --incremental build
 ```
@@ -180,6 +201,21 @@ immediately** through the signed or rolling Mac workflow. Set up the
 and pin Project Kit first. For a signed feed, `mise beta VERSION BUILD`
 prepares the release without publishing.
 
+### Signed Mac updates
+
+Use `project-kit add mac-release --help` for an XcodeGen app. Choose
+`--starter` to add Sparkle to a fresh Mac starter or `--existing-updater` for
+an app with its own update UI. Preview the configuration with `--print`.
+Project Kit signs the staged app and its Sparkle helpers, notarizes and
+staples the app and installer, and verifies a signed, bundle-bound appcast.
+
+Follow the [setup and trial guide](docs/mac-releases.md#add-signed-updates-to-an-xcodegen-app).
+`mise trial-release 1.0.0-beta.1 2` exercises the pipeline on a clean local
+commit. It submits to Apple and keeps the results in `dist/trials/`.
+It doesn't publish a release or require a running update service.
+After publication, use `mise verify-download VERSION` to compare the public
+feed and installer with the latest prepared release without publishing again.
+
 ## iOS TestFlight
 
 Create an [App Store Connect app record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
@@ -231,6 +267,7 @@ project-kit add ios Pocket --project app/Pocket.xcodeproj --scheme Pocket --bund
 ## Project Kit development
 
 In a source checkout, `mise new` and `mise add` run the local `./project-kit`.
+The `mise build` alias packages the committed CLI for the reusable workflow.
 Run `mise test` for the Python suite and Swift type check. Run `mise smoke`
 on a Mac to generate temporary Apple and Rust projects, compile both, run
 their tests and verify the locally signed beta. Neither command uploads an app.

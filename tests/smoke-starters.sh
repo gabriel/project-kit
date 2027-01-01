@@ -3,6 +3,7 @@
 set -euo pipefail
 unset MAC_DEVELOPER_ID MAC_NOTARY_PROFILE IOS_TEAM IOS_BUILD_NUMBER CARGO_TARGET_DIR
 unset PROJECT_KIT_SWIFTDEPOT SWIFTDEPOT_OFFLINE SWIFTDEPOT_SCRATCH SWIFTDEPOT_INCREMENTAL
+unset PROJECT_KIT_XCODE_CACHE PROJECT_KIT_BUILD_DIR
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export SWIFTDEPOT_CACHE="$work/shared cache"
@@ -17,9 +18,13 @@ if [[ $# -gt 0 ]]; then
   test "$("$tool" --version)" = "project-kit $version"
 fi
 cd "$work"
-"$tool" new apple "$work/Apple app" --name Notes --bundle-id org.example.Notes
+export MISE_TRUSTED_CONFIG_PATHS="$(pwd -P)"
+"$tool" ci vm test-guest --base clean-xcode | grep 'clone clean-xcode test-guest'
+"$tool" ci runner example/Notes --runner tart-public --slots 2 | grep 'Notes-isolated-account,tart-public'
+"$tool" new apple "$work/Apple app" --name Notes --bundle-id org.example.Notes --ci
 (
   cd "$work/Apple app"
+  grep -q 'swift-cache: true' .github/workflows/ci.yml
   mise install
   test "$(mise exec -- swiftdepot --version)" = "swiftdepot 0.2.3"
   # Keep fixture repositories and version fingerprints out of the user's SwiftPM cache.
@@ -77,8 +82,27 @@ import DepotKit
   test "$(git ls-files -o --exclude-standard -- Core/Package.resolved)" = Core/Package.resolved
   test ! -e "$shared"
   run_with_fixture test
+  export PROJECT_KIT_XCODE_CACHE="$work/compilation cache"
   run_with_fixture mac-build
+  test -n "$(find "$PROJECT_KIT_XCODE_CACHE" -type f -print -quit)"
   test ! -e "$shared"
+  # Different app, same library. With no Git rewrite, only the shared store
+  # can supply the pin. A new graph can still require native validation.
+  (
+    "$tool" new mac "$work/Second"
+    cp Core/Package.swift Core/Package.resolved "$work/Second/Core/"
+    cp Core/Sources/AppCore/Counter.swift "$work/Second/Core/Sources/AppCore/"
+    cd "$work/Second"
+    export GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$work/second-summary"
+    export PROJECT_KIT_BUILD_DIR="$work/second build"
+    mise build
+    test -x "$PROJECT_KIT_BUILD_DIR/mac/Build/Products/Debug/Second.app/Contents/MacOS/Second"
+    grep -q 'fetched 0/1 pins' "$GITHUB_STEP_SUMMARY"
+    SWIFTDEPOT_OFFLINE=1 SWIFTDEPOT_INCREMENTAL=1 mise mac-build
+    grep -q 'workspace_hit' "$GITHUB_STEP_SUMMARY"
+    cmp Core/Package.resolved "$work/Apple app/Core/Package.resolved"
+    test ! -e .build/swiftdepot
+  )
   # Repeat without the local Git rewrite or the original writable workspaces.
   git add .
   git -c user.name=Test -c user.email=test@example.invalid commit -qm "Test app"
@@ -95,6 +119,8 @@ import DepotKit
     -destination 'generic/platform=macOS' -derivedDataPath .build/adopted CODE_SIGNING_ALLOWED=NO
   test -x .build/adopted/Build/Products/Debug/Notes.app/Contents/MacOS/Notes
   "$tool" add swiftdepot Core
+  "$tool" add ci Core --tasks swiftdepot
+  grep -q 'tasks: swiftdepot' Core/.github/workflows/ci.yml
   (cd Core && mise swiftdepot --offline test)
   test ! -e "$shared"
   git diff --exit-code
@@ -110,15 +136,37 @@ import DepotKit
 ' -e '/- package: AppCore/a\
       - package: DepotKit
 ' project.yml
-  run_with_fixture mac-build
+  # Simulate first use on a developer Mac. Actions only consumes committed locks.
+  GITHUB_ACTIONS=false run_with_fixture mac-build
   test ! -e Core/Package.resolved
   test "$(plutil -extract pins.0.state.revision raw "$shared")" = "$revision"
   test "$(git ls-files -o --exclude-standard -- "$shared")" = "$shared"
 )
 
+"$tool" new mac "$work/Updates" --bundle-id org.example.Updates
+(
+  cd "$work/Updates"
+  "$tool" add mac-release --starter --repo example/Updates --bundle-id org.example.Updates \
+    --domain https://updates.example.org --identity "Developer ID Application: Example" \
+    --public-key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  node --test website/worker.test.js
+  mise resolve
+  mise build
+  app=.build/mac/Build/Products/Debug/Updates.app
+  test -x "$app/Contents/Frameworks/Sparkle.framework/Versions/Current/Autoupdate"
+  if plutil -extract SUFeedURL raw "$app/Contents/Info.plist" > /dev/null 2>&1; then
+    echo "Local build should not check for updates" >&2
+    exit 1
+  fi
+  "$tool" distribution-env | grep 'UPDATES_SPARKLE_FEED_URL=https://updates.example.org/appcast.xml'
+)
+
 "$tool" new rust "$work/greet"
 (
   cd "$work/greet"
+  "$tool" add ci
+  grep -q 'runner: ubuntu-24.04' .github/workflows/ci.yml
+  "$tool" add ci --print | cmp - .github/workflows/ci.yml
   mise install
   mise setup
   mise build

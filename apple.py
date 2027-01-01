@@ -1,7 +1,9 @@
 """Developer ID, Sparkle, notarization and disk images shared by both release workflows."""
 
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -71,6 +73,31 @@ class Signing:
             run("codesign", "--verify", "--strict", probe)
         print(f"Verified Apple notarization, {self.project.name} Sparkle and Developer ID signing.")
 
+    def enable_credentials(self):
+        """Select the app's dedicated keychain only after all three checks pass."""
+        project = self.project
+        directory = Path(project.credentials_dir).expanduser()
+        require(directory.is_absolute() and not directory.resolve().is_relative_to(Path.cwd()),
+                "Choose a dedicated credentials directory outside the checkout.")
+        require(re.fullmatch(r"[a-zA-Z0-9_-]+", project.marker), "Invalid keychain marker.")
+        key = f"{project.prefix}_RELEASE_CREDENTIALS_DIR"
+        require(os.environ.get(key, str(directory)) == str(directory),
+                f"Unset {key} to enable the configured credentials directory.")
+        marker = directory / project.marker
+        require(not marker.is_symlink(), "Refusing a keychain marker symlink.")
+        previous = os.environ.get(key)
+        os.environ[key] = str(directory)
+        try:
+            self.check_credentials()
+        finally:
+            if previous is None:
+                del os.environ[key]
+            else:
+                os.environ[key] = previous
+        if not marker.is_file():
+            marker.touch(mode=0o600, exist_ok=False)
+        print(f"Enabled {project.name} signing with {directory}.")
+
     def notarize(self, archive, target, receipt):
         if not receipt.exists():
             submitted = self.notary("submit", archive)
@@ -106,7 +133,10 @@ class Signing:
                 for width, name in [(640, "background.png"), (1280, "background@2x.png")]:
                     run("rsvg-convert", "-w", str(width), "-o", draft.parent / name, self.project.background_svg)
                 options = ["-D", f"background={draft.parent / 'background.png'}"]
-            run(venv / "bin/dmgbuild", "-s", "scripts/dmg-settings.py", "-D", f"app={app}",
+            settings = Path("scripts/dmg-settings.py")
+            if self.project.xcodegen and not settings.exists():
+                settings = ROOT / "templates/mac-release/dmg-settings.py"
+            run(venv / "bin/dmgbuild", "-s", settings, "-D", f"app={app}",
                 *options, app.stem, draft)
             run("hdiutil", "verify", "-quiet", draft)
             run("codesign", "--force", "--timestamp", "--sign", self.project.identity,

@@ -31,7 +31,14 @@ if tool == "swiftdepot":
         sys.exit(7)
     path = Path(args[args.index("--scratch") + 1]) / "graph"
     path.mkdir(parents=True, exist_ok=True)
-    print(Path.cwd() if os.getenv("INVALID_OUTPUT") else path.resolve())
+    path = str(Path.cwd() if os.getenv("INVALID_OUTPUT") else path.resolve())
+    if "--json-stats" in args:
+        print(json.dumps(dict(schema_version=2 if os.getenv("UNKNOWN_SCHEMA") else 1,
+                              packages_path=path, pin_count=3,
+                              stats=dict(cache_status="cache_hit", fetched_pins=0,
+                                         elapsed_ms=23, native_resolution=False))))
+    else:
+        print(path)
 if tool == "xcodebuild" and "-resolvePackageDependencies" in args:
     lock = Path(os.environ["SHARED_LOCK"])
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -104,6 +111,43 @@ class PackageTasks(unittest.TestCase):
         self.assertEqual(refresh[:4], resolve[:4])
         self.assertFalse(self.shared.exists())
         self.assertFalse(self.core.exists())
+
+    def test_ci_uses_locked_inputs_persistent_scratch_and_one_restore_per_platform(self):
+        output = self.root / "persistent builds"
+        cas = self.root / "shared compiler"
+        summary = self.root / "summary"
+        env = dict(GITHUB_ACTIONS="true", PROJECT_KIT_BUILD_DIR=str(output),
+                   PROJECT_KIT_XCODE_CACHE=str(cas), SWIFTDEPOT_INCREMENTAL="1",
+                   GITHUB_STEP_SUMMARY=str(summary))
+        for target in ("mac", "ios", "test"):
+            depot, build = self.invoke(target, **env)
+            packages = output / "swiftdepot" / target
+            self.assertEqual(depot[0:2], ["swiftdepot", "--json-stats"])
+            self.assertIn("--incremental", depot)
+            self.assertIn(str(packages), depot)
+            self.assertIn(str(packages / "graph"), build)
+            if target == "test":
+                self.assertNotIn("COMPILATION_CACHE", " ".join(build))
+            else:
+                self.assertIn(f"COMPILATION_CACHE_CAS_PATH={cas}", build)
+                self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=YES", build)
+                mapping, = [arg for arg in build if arg.startswith("SWIFT_OTHER_PREFIX_MAPPINGS=")]
+                self.assertIn(f'"{packages}/graph=/^packages"', mapping)
+                self.assertIn(f'"{self.project}=/^project"', mapping)
+        self.assertFalse(self.core.exists() or self.shared.exists())
+        self.assertEqual(summary.read_text().count("fetched 0/3 pins"), 3)
+        self.assertNotIn(str(self.root), summary.read_text())
+        for error in ("UNKNOWN_SCHEMA", "INVALID_OUTPUT"):
+            calls = self.invoke("mac", ok=False, **env, **{error: "1"})
+            self.assertEqual([call[0] for call in calls], ["swiftdepot"])
+
+    def test_beta_and_archive_do_not_inherit_debug_compiler_flags_or_shortcuts(self):
+        self.core.write_text('{"pins":[],"version":3}')
+        for target in ("beta", "archive"):
+            depot, build = self.invoke(target, PROJECT_KIT_XCODE_CACHE=str(self.root / "shared"),
+                                       SWIFTDEPOT_INCREMENTAL="1")
+            self.assertNotIn("--incremental", depot)
+            self.assertNotIn("COMPILATION_CACHE", " ".join(build))
 
     def test_core_lock_is_used_in_place_and_never_copied_into_xcode(self):
         self.core.write_text('{"pins":[],"version":3}')
@@ -232,11 +276,41 @@ class AdoptedPackages(unittest.TestCase):
         self.assertEqual(test[:5], resolve[:5])
         self.assertEqual(test[-2:], ["-quiet", "test"])
 
+    def test_adopted_build_uses_ci_storage_and_preserves_explicit_paths_and_stdout(self):
+        (self.root / "Notes.xcodeproj").mkdir()
+        (self.root / "Notes.xcodeproj/project.pbxproj").touch()
+        self.add("--scheme", "Notes")
+        summary = self.root / "summary"
+        output = self.root / "builds"
+        env = dict(PROJECT_KIT_BUILD_DIR=str(output), PROJECT_KIT_XCODE_CACHE=str(self.cache),
+                   GITHUB_STEP_SUMMARY=str(summary))
+        result, (depot,) = self.invoke(**env)
+        self.assertIn("--json-stats", depot)
+        self.assertEqual(result.stdout.strip(), self.packages)
+        self.assertIn("cache_hit", summary.read_text())
+        result, (depot,) = self.invoke("--json-stats", **env)
+        self.assertEqual(depot.count("--json-stats"), 1)
+        self.assertEqual(json.loads(result.stdout)["packages_path"], self.packages)
+        _, (_, build) = self.invoke("build", "--", "-derivedDataPath", "my data", **env)
+        self.assertIn(f"COMPILATION_CACHE_CAS_PATH={self.cache}", build)
+        self.assertEqual(build.count("-derivedDataPath"), 1)
+        self.assertIn("my data", build)
+        del self.tools["SWIFTDEPOT_SCRATCH"]
+        _, (depot, build) = self.invoke("test", **env)
+        self.assertIn(str(output / "swiftdepot/app"), depot)
+        self.assertIn(str(output / "xcode"), build)
+        for action in ("build-for-testing", "test-without-building"):
+            _, (prepared, step) = self.invoke(action, **env)
+            self.assertEqual(prepared, depot)
+            self.assertEqual(step, [*build[:-1], action])
+
     def test_package_with_local_dependencies_and_restore_for_existing_scripts(self):
         for directory in ("Library", "Shared Kit", "Extras"):
             (self.root / directory).mkdir()
             (self.root / directory / "Package.swift").touch()
         self.add("--package", "Library", "--local-package", "../Shared Kit", "--local-package", "../Extras")
+        _, calls = self.invoke("build-for-testing", status=2)
+        self.assertEqual(calls, [])
         result, (restore,) = self.invoke()
         self.assertEqual(result.stdout, self.packages + "\n")
         self.assertEqual(restore[-6:], ["package", "Library", "--local-package", "../Shared Kit",

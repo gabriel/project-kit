@@ -6,6 +6,10 @@ holds `~/Library/Caches/runner-mac-mini-session.lock` during `mise ci-test`
 so only one project opens windows at a time. The release Mac and its signing
 keys can stay separate.
 
+To generate the caller or prepare a new Tart guest, see
+[GitHub Actions, caches and Tart](ci.md). The manual steps here cover the
+original Mac mini runner and apps with custom Debug and GUI tasks.
+
 ## Set up the host once per repository
 
 1. Use an Apple Silicon Mac with Xcode and a graphical login as `runner-ci`.

@@ -80,6 +80,8 @@ class CommandTests(unittest.TestCase):
             (("beta", "1.2.3-beta.1"), "Specify a version"),
             (("release", "1.2.3-beta.1", "2"), "same channel"),
             (("publish",), "Specify a version"),
+            (("verify-download", "../1.2.3"), "Use X.Y.Z"),
+            (("verify-download", "1.2.3"), "Missing prepared release"),
             (("staging",), "signed feed workflow"),
         ):
             with self.subTest(args=args):
@@ -89,6 +91,7 @@ class CommandTests(unittest.TestCase):
         self.config.write_text(CONFIG + 'workflow = "rolling"\n')
         for args, diagnostic in (
             (("publish", "beta", "3"), "prepared beta"),
+            (("verify-download", "1.2.3"), "requires the signed workflow"),
             (("beta", "1.2.3-beta.1", "3"), "without arguments"),
         ):
             result = self.invoke(*args)

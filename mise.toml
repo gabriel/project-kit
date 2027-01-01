@@ -7,7 +7,7 @@ raw_args = true
 run = "./project-kit new"
 
 [tasks.add]
-description = "Add a mise task to an existing app"
+description = "Add a mise task or GitHub Actions workflow to an existing app"
 raw_args = true
 run = "./project-kit add"
 
@@ -23,5 +23,6 @@ description = "Build and test generated Apple and Rust projects locally"
 run = "bash tests/smoke-starters.sh"
 
 [tasks.package]
+alias = "build"
 description = "Package the committed Project Kit CLI and write its SHA-256 checksum"
 run = "bash scripts/package-cli.sh"

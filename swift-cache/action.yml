@@ -1,0 +1,32 @@
+name: Prepare Swift build caches
+description: Select Xcode, share SwiftDepot downloads and compiler entries, and isolate writable build directories
+inputs:
+  hosted-cache:
+    description: Cache public package downloads on GitHub-hosted macOS
+    default: 'true'
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode and prepare build storage
+      shell: bash
+      id: storage
+      env:
+        HOST: ${{ runner.environment }}
+        VISIBILITY: ${{ github.event.repository.visibility == 'public' && 'public' || 'private' }}
+      run: /usr/bin/python3 -I "$GITHUB_ACTION_PATH/prepare.py"
+
+    # Hosted caches are per repository. Never upload a VM's store, a private
+    # repository's dependencies, a compiler cache or a writable checkout.
+    - name: Cache public SwiftDepot downloads on GitHub
+      if: >-
+        inputs.hosted-cache == 'true' && runner.environment == 'github-hosted' &&
+        github.event.repository.visibility == 'public' &&
+        ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.storage.outputs.depot }}
+        key: swiftdepot-v1-${{ runner.arch }}-${{ steps.storage.outputs.toolchain }}-${{ hashFiles('**/Package.resolved', '**/Package*.swift', '**/project.pbxproj', '**/*.xcscheme', '**/contents.xcworkspacedata', '**/project.yml', 'mise.toml', 'mise-tasks/swiftdepot') }}
+        restore-keys: |
+          swiftdepot-v1-${{ runner.arch }}-${{ steps.storage.outputs.toolchain }}-
