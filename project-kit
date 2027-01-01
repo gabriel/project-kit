@@ -45,6 +45,7 @@ def main():
   project-kit new apple Sketch
   project-kit new rust note-tool
   project-kit add swiftdepot Notes
+  project-kit add mac-release --help
   project-kit add ci Notes
   project-kit ci vm notes-ci --base clean-xcode
 
@@ -63,10 +64,18 @@ Use project-kit COMMAND --help for command options.""")
         command = commands.add_parser(action, help=description)
         command.add_argument("version", nargs="?")
         command.add_argument("build", type=int, nargs="?")
+    trial = commands.add_parser("trial-release", help="Sign and notarize a local build without publishing")
+    trial.add_argument("version", help="X.Y.Z or X.Y.Z-beta.N")
+    trial.add_argument("build", type=int)
+    trial.add_argument("--previous", type=Path, help="Verify and extend a previous local trial appcast")
+    verify = commands.add_parser("verify-download", help="Compare the public feed and installer with a prepared release")
+    verify.add_argument("version", help="X.Y.Z or X.Y.Z-beta.N in dist/releases")
+    credentials = commands.add_parser("check-release-credentials", help="Check Mac signing and notarization credentials")
+    credentials.add_argument("--enable", action="store_true",
+                             help="Enable the dedicated release keychain after successful checks (signed workflow)")
     for action, description in (
         ("staging", "Publish a staging update"),
         ("promote", "Promote the latest beta to a stable release"),
-        ("check-release-credentials", "Check Mac signing and notarization credentials"),
         ("check-github", "Check GitHub release access"),
         ("debug-identity", "Select a Mac development signing identity"),
         ("distribution-env", "Print public distribution build settings"),
@@ -118,10 +127,15 @@ Use project-kit COMMAND --help for command options.""")
         return
     if args.action == "check-github":
         return github.retry_github(github.check_access, project.repo)
+    if args.action == "verify-download":
+        require(project.workflow == "signed", "This command requires the signed workflow.")
+        return SignedRelease(project).verify_download(args.version)
     if project.workflow == "signed":
-        require(args.action in ("beta", "release", "publish", "check-release-credentials"),
-                "Use beta, release or publish with the signed feed workflow.")
+        require(args.action in ("beta", "release", "publish", "trial-release", "check-release-credentials"),
+                "Use beta, release, trial-release or publish with the signed feed workflow.")
         return SignedRelease(project).execute(args)
+    require(args.action != "trial-release" and not getattr(args, "enable", False),
+            "This command requires the signed workflow.")
     workflow = RollingRelease(project)
     if args.action == "archive":
         return workflow.archive(args.edition)

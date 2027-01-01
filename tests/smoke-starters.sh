@@ -18,6 +18,7 @@ if [[ $# -gt 0 ]]; then
   test "$("$tool" --version)" = "project-kit $version"
 fi
 cd "$work"
+export MISE_TRUSTED_CONFIG_PATHS="$(pwd -P)"
 "$tool" ci vm test-guest --base clean-xcode | grep 'clone clean-xcode test-guest'
 "$tool" ci runner example/Notes --runner tart-public --slots 2 | grep 'Notes-isolated-account,tart-public'
 "$tool" new apple "$work/Apple app" --name Notes --bundle-id org.example.Notes --ci
@@ -140,6 +141,24 @@ import DepotKit
   test ! -e Core/Package.resolved
   test "$(plutil -extract pins.0.state.revision raw "$shared")" = "$revision"
   test "$(git ls-files -o --exclude-standard -- "$shared")" = "$shared"
+)
+
+"$tool" new mac "$work/Updates" --bundle-id org.example.Updates
+(
+  cd "$work/Updates"
+  "$tool" add mac-release --starter --repo example/Updates --bundle-id org.example.Updates \
+    --domain https://updates.example.org --identity "Developer ID Application: Example" \
+    --public-key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  node --test website/worker.test.js
+  mise resolve
+  mise build
+  app=.build/mac/Build/Products/Debug/Updates.app
+  test -x "$app/Contents/Frameworks/Sparkle.framework/Versions/Current/Autoupdate"
+  if plutil -extract SUFeedURL raw "$app/Contents/Info.plist" > /dev/null 2>&1; then
+    echo "Local build should not check for updates" >&2
+    exit 1
+  fi
+  "$tool" distribution-env | grep 'UPDATES_SPARKLE_FEED_URL=https://updates.example.org/appcast.xml'
 )
 
 "$tool" new rust "$work/greet"
