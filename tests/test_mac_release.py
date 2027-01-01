@@ -66,7 +66,7 @@ class MacReleaseSetupTests(unittest.TestCase):
             self.assertIn("UpdateCommands", self.app.read_text())
             self.assertIn("exactVersion: 2.11.1", Path("project.yml").read_text())
             self.assertFalse(Path("mise-tasks/beta").exists())
-            for task in ("trial-release", "release", "publish", "check-release-credentials"):
+            for task in ("trial-release", "release", "publish", "verify-download", "check-release-credentials"):
                 self.assertTrue(os.access(Path("mise-tasks") / task, os.X_OK))
             wrangler = json.loads(Path("website/wrangler.json").read_text())
             self.assertFalse(wrangler["workers_dev"])

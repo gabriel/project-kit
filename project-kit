@@ -68,6 +68,8 @@ Use project-kit COMMAND --help for command options.""")
     trial.add_argument("version", help="X.Y.Z or X.Y.Z-beta.N")
     trial.add_argument("build", type=int)
     trial.add_argument("--previous", type=Path, help="Verify and extend a previous local trial appcast")
+    verify = commands.add_parser("verify-download", help="Compare the public feed and installer with a prepared release")
+    verify.add_argument("version", help="X.Y.Z or X.Y.Z-beta.N in dist/releases")
     credentials = commands.add_parser("check-release-credentials", help="Check Mac signing and notarization credentials")
     credentials.add_argument("--enable", action="store_true",
                              help="Enable the dedicated release keychain after successful checks (signed workflow)")
@@ -125,6 +127,9 @@ Use project-kit COMMAND --help for command options.""")
         return
     if args.action == "check-github":
         return github.retry_github(github.check_access, project.repo)
+    if args.action == "verify-download":
+        require(project.workflow == "signed", "This command requires the signed workflow.")
+        return SignedRelease(project).verify_download(args.version)
     if project.workflow == "signed":
         require(args.action in ("beta", "release", "publish", "trial-release", "check-release-credentials"),
                 "Use beta, release, trial-release or publish with the signed feed workflow.")

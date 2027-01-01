@@ -1,6 +1,7 @@
 """Upload the installer first. Verify its bytes before advertising the update."""
 
 from pathlib import Path
+import time
 
 from project import output, require, run, sha256
 
@@ -50,10 +51,29 @@ def publish_update(project, image, feed, work, *, guard, redirect=None, reuse=Fa
         guard(current)
     wrangler("r2", "object", "put", f"{project.bucket}/appcast.xml", "--remote",
              f"--file={feed.resolve()}", "--content-type=application/xml", "--cache-control=no-store")
-    if project.workflow == "signed" and project.env("DEPLOY_SITE") == "1":
+    deploy_site = project.workflow == "signed" and project.env("DEPLOY_SITE") == "1"
+    if deploy_site:
         run("npm", "run", "deploy", cwd="website")
-    require(download(project.feed, current) == "200" and sha256(current) == sha256(feed),
-            "Public feed does not match the local feed.")
+    verify_update(project, image, feed, work, redirect=redirect,
+                  deployed=deploy_site or project.workflow == "rolling")
+
+
+def verify_update(project, image, feed, work, *, redirect=None, deployed=False):
+    """Compare public responses with prepared files without writing to the service."""
+    current = work / "current.xml"
+    received = work / "received.dmg"
+    status = download(project.feed, current)
+    # A newly deployed workers.dev route can still return 404 at the edge.
+    # Retry only the public read. Never repeat writes or relax the feed guards.
+    if deployed:
+        for delay in (1, 2, 4, 8, 16):
+            if status != "404":
+                break
+            print(f"Waiting {delay}s for the new Worker to serve {project.feed}")
+            time.sleep(delay)
+            status = download(project.feed, current)
+    require(status == "200", f"Cannot verify the published appcast (HTTP {status}).")
+    require(sha256(current) == sha256(feed), "Public feed does not match the local feed.")
     expected = f"{project.updates}/{image.name}"
     url = output("curl", "-fsSL", "--proto", "=https", "--retry", "5", "-o", received,
                  "-w", "%{url_effective}", redirect or expected)

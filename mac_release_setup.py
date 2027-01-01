@@ -18,6 +18,7 @@ TASKS = {
     "beta": "Publish the next beta, or prepare VERSION BUILD without publishing",
     "release": "Prepare and verify a stable VERSION BUILD without publishing",
     "publish": "Publish a prepared VERSION BUILD from the tip of main",
+    "verify-download": "Compare the public feed and installer with a prepared VERSION",
 }
 
 

@@ -213,6 +213,8 @@ Follow the [setup and trial guide](docs/mac-releases.md#add-signed-updates-to-an
 `mise trial-release 1.0.0-beta.1 2` exercises the pipeline on a clean local
 commit. It submits to Apple and keeps the results in `dist/trials/`.
 It doesn't publish a release or require a running update service.
+After publication, use `mise verify-download VERSION` to compare the public
+feed and installer with the latest prepared release without publishing again.
 
 ## iOS TestFlight
 

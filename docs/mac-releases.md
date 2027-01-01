@@ -120,6 +120,21 @@ Return to the app checkout. The new origin should return 404 for
 before running `mise beta`. The generated tasks do not register a runner,
 deploy the Worker or publish just by installing them.
 
+If you deploy the site as part of a signed publication with
+`NOTES_DEPLOY_SITE=1`, Project Kit retries a missing public feed for up
+to five additional reads while the new route propagates. It leaves uploads
+and deployment alone and rejects mismatched bytes immediately.
+
+### Recheck a public download
+
+Use `mise verify-download 1.0.0-beta.1` after publication or after a routing
+change. For an existing integration, run `project-kit verify-download VERSION`.
+This read-only check compares the live feed and final channel download
+against the trusted files in `dist/releases/VERSION`. It checks the expected
+redirect URL and SHA-256 without using a signing key or changing the service.
+Use the most recent publication, since the feed changes with every release.
+This check assumes the local release already passed signing and notarization.
+
 ## Run and test on a Mac mini
 
 Use the [runner-ci setup guide](runner-ci.md) to give another app a

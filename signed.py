@@ -15,7 +15,7 @@ from apple import Signing
 import github_release as github
 import xcode_release
 from project import output, require, run, sha256
-from storage import check_website, fetch_feed, publish_update
+from storage import check_website, fetch_feed, publish_update, verify_update
 from versions import parse_version, build_number, next_prerelease
 
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
@@ -153,6 +153,22 @@ class SignedRelease(Signing):
         self.current_feed(current)
         require(current.exists() == previous.exists() and (not current.exists() or sha256(current) == sha256(previous)),
                 "Feed changed during publication. Check the intervening release.")
+
+    def verify_download(self, version):
+        """Recheck the latest publication against trusted local artifacts without signing or uploading."""
+        require(VERSION.fullmatch(version), "Use X.Y.Z or X.Y.Z-beta.N.")
+        directory = RELEASES / version
+        image = directory / f"{self.project.name}-{version}.dmg"
+        feed = directory / "appcast.xml"
+        sums = directory / "SHA256SUMS.txt"
+        require(all(p.is_file() for p in (image, feed, sums)), f"Missing prepared release in {directory}.")
+        require(sums.read_text() == f"{sha256(image)}  {image.name}\n", "Checksum mismatch.")
+        entries = self.parse_channel(ET.parse(feed).find("channel"))
+        require(any(entry[:2] == (version, image.stat().st_size) for entry in entries.values()),
+                "Prepared installer is missing from the local feed.")
+        channel = "beta" if "-beta." in version else "release"
+        with tempfile.TemporaryDirectory() as tmp:
+            verify_update(self.project, image, feed, Path(tmp), redirect=f"{self.project.domain}/download/{channel}")
 
     def publish(self, directory, image, notes, version, channel, commit, previous):
         work = directory / "work"
