@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -112,6 +113,15 @@ class HostBeta(unittest.TestCase):
         self.assertIn("succeeded", self.request("workflow_dispatch", "45-1"))
         self.assertIn("already", self.request("workflow_dispatch", "45-2"))
         self.assertEqual(self.calls.read_text(), "beta\nbeta\n")
+
+    def test_private_publisher_builds_with_standard_permissions(self):
+        previous_mask = os.umask(0o077)
+        self.addCleanup(os.umask, previous_mask)
+        self.assertIn("succeeded", self.request())
+        self.assertEqual(self.calls.stat().st_mode & 0o777, 0o644)
+        log = self.folder / f"{self.sha}-42.log"
+        for path in (log, self.state):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_pending_siblings_and_stale_tip(self):
         with patch.dict(self.run_data, status="in_progress"):

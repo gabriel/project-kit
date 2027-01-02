@@ -91,6 +91,11 @@ def prepare(app, sha, previous):
     return "ready"
 
 
+# Keep publisher state private, but build like a normal interactive shell.
+# Sparkle delta generation requires executables in the DMG to be 0755.
+BUILD_UMASK = 0o022
+
+
 def publish(app, sha, folder, state, run_id, confirm):
     root = Path(app["checkout"])
     env = dict(os.environ, **app.get("env", {}))
@@ -101,7 +106,8 @@ def publish(app, sha, folder, state, run_id, confirm):
             raise ValueError("unexpected symlink in build storage")
         (path / ".active").touch()
     if app.get("mise"):
-        subprocess.run(["mise", "install"], cwd=root, env=env, check=True, timeout=900)
+        subprocess.run(["mise", "install"], cwd=root, env=env, check=True, timeout=900,
+                       umask=BUILD_UMASK)
     # Tool installation may take minutes. Re-check the exact revision and all
     # push runs immediately before handing credentials to the app.
     if gate(app, sha) != "passed" or head(app["repo"]) != sha:
@@ -118,7 +124,7 @@ def publish(app, sha, folder, state, run_id, confirm):
         save(state, {"sha": sha, "run_id": run_id, "result": "started"})
         print(f'{app["repo"]} {sha} make beta -> {log}', flush=True)
         result = subprocess.run(["make", "beta"], cwd=root, env=env, stdin=subprocess.DEVNULL,
-                                stdout=stream, stderr=subprocess.STDOUT)
+                                stdout=stream, stderr=subprocess.STDOUT, umask=BUILD_UMASK)
     outcome = "success" if result.returncode == 0 else f"failed ({result.returncode})"
     save(state, {"sha": sha, "run_id": run_id, "result": outcome})
     return outcome

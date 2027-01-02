@@ -47,6 +47,7 @@ def main():
   project-kit add swiftdepot Notes
   project-kit add mac-release --help
   project-kit add ci Notes
+  project-kit add beta-ci Notes --print
   project-kit ci vm notes-ci --base clean-xcode
 
 Run mise build and mise test in the new directory.

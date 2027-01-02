@@ -82,6 +82,33 @@ project-kit add mac-release --starter --print \
   and commit the lockfile. Run `npm --prefix website ci --ignore-scripts`
   and `npm --prefix website run build` to test and dry-run deployment.
 
+### Stable and beta channels
+
+Both signed installers use the same bundle ID, Sparkle public key and
+`SUFeedURL`. Keep those values across upgrades. Each appcast entry gets a
+unique, increasing `CFBundleVersion` across **both** channels. Use this
+sequence for a new app, adjusting the numbers for an existing feed.
+
+| Installer version | Build | Appcast entry | Eligible subscribers |
+| --- | --- | --- | --- |
+| `1.0.0-beta.1` | 2 | `<sparkle:channel>beta</sparkle:channel>` | Beta |
+| `1.0.0` | 3 | Omit the channel element | Stable and Beta |
+| `1.0.1-beta.1` | 4 | `<sparkle:channel>beta</sparkle:channel>` | Beta |
+
+The app calls the stable choice `release`. It maps to Sparkle's
+[default channel](https://sparkle-project.org/documentation/publishing/#channels).
+In an existing updater, return an empty set from `allowedChannels(for:)`
+for stable and `["beta"]` for beta. The latter includes the default channel.
+Initialize the preference from the staged `channel_key` once, keep user
+changes, and call `resetUpdateCycle()` when the selection changes. Choosing
+stable while running a beta waits for a newer stable build. It never
+downgrades the installed app. See the [starter client](../templates/mac-release/Updates.swift).
+
+With the generated Worker, `/download/release` and `/download/beta` each
+serve the newest installer for that channel or return 404 if it is empty.
+`/download` prefers stable and falls back to beta. These are download links.
+All signed copies check `/appcast.xml` for updates.
+
 ### Verify a local distribution
 
 Review and commit the generated files. For the dedicated Keychain, use
@@ -147,9 +174,19 @@ credentials or a publishing configuration.
 
 ## Automatic betas
 
-The [Beta workflow](host-beta.md) requests `make beta` from the host
-after trusted main CI succeeds or on manual dispatch. Publishing runs on the signing
-Mac, with a separate clone and credentials outside the shared CI guest.
+After trying both channels and activating the update service, run
+`project-kit add beta-ci --print` in the app checkout. Follow the
+[Beta workflow guide](host-beta.md) to install the workflow, pin its
+reviewed contents on the signing Mac and verify the connection. Enabling
+automatic requests lets successful main pushes run `make beta` on that Mac.
+The signed workflow picks the next beta sequence and build number, generates
+notes if needed and publishes a GitHub prerelease and signed update.
+
+Stable releases stay manual. Commit `docs/releases/VERSION.md`, let pending
+betas finish and choose a build above both channels. Run
+`mise release VERSION BUILD` to prepare, then `mise publish VERSION BUILD`
+from the same clean main commit. Pause automatic requests before a stable
+cut if you need to reserve a build number.
 
 ## Use from a checkout
 
