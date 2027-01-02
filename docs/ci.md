@@ -26,6 +26,12 @@ For another branch or an existing workflow, use `--branch trunk` or
 Use `--print` to validate the local tasks and preview a caller on stdout
 without creating or replacing a workflow.
 
+For a Mac app with [signed Sparkle releases](mac-releases.md), follow
+[`project-kit add beta-ci`](host-beta.md) to request a beta after the main
+push checks pass. Keep the build and test workflow on its normal runner.
+The separate Beta workflow sends a request to a dedicated listener on
+the signing Mac. Never run the publishing task in a pull request job.
+
 | Task set | Runs | Where to use it |
 | --- | --- | --- |
 | `mise` (default) | `mise build`, then `mise test` | Starters or custom projects with local build and test tasks |
@@ -36,6 +42,29 @@ Use `--runner macos-26` for Apple builds and `--runner ubuntu-24.04` for
 Linux-compatible tasks. Rust starters default to Ubuntu. A task that calls
 `project-kit test` dispatches CI itself. Use the GUI task set for those
 apps so the workflow never dispatches another test run.
+
+### Test-only Mac betas
+
+New Mac starters include `mise beta-local`. It always builds an ad hoc
+`dist/NotesBeta.zip` with a separate bundle ID and no update feed, even
+when `mise beta` publishes signed releases. To save this ZIP as a GitHub
+Actions artifact after tests, run the following in a trusted checkout.
+
+```sh
+project-kit add ci Notes --app Notes --beta-local
+```
+
+If a CI caller already exists, append `--print` and review its workflow
+pin and `beta-local` input. Custom apps need a local `mise beta-local`
+task that writes `dist/APPBeta.zip` matching `--app`. Keep this task
+independent of release credentials, the publishing task and upload services.
+
+The hosted macOS job saves the ZIP for seven days on successful
+default-branch pushes and manual branch runs by the trusted actor.
+Use `--actor LOGIN` for an organization. Pull requests skip packaging.
+When [automatic signed publishing](host-beta.md) is enabled, only a
+manual **CI** run produces this ZIP. A manual CI run cannot trigger a
+signed release. Use **Beta** for signing host verification or publication.
 
 ### Adopt an existing GUI app
 

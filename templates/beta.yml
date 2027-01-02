@@ -1,0 +1,38 @@
+name: Beta
+run-name: Beta ${{ github.event.workflow_run.head_sha || github.sha }} (${{ inputs.verify_only && 'verify' || github.event_name }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify the release runner without publishing
+        type: boolean
+        default: true
+  workflow_run:
+    workflows: @WORKFLOWS@
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  beta:
+    name: Host beta
+    if: >-
+      github.repository == '@REPOSITORY@' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == '@ACTOR@' && github.triggering_actor == '@ACTOR@' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (vars.PROJECT_KIT_AUTO_BETA == 'true' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_sha == github.sha &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: tart-beta-@SLUG@
+    timeout-minutes: 720
+    steps:
+      # No checkout or artifacts. The host verifies the run, workflow and CI
+      # independently before running make beta in its own clean clone.
+      - name: Request beta from the Mac release host
+        run: '"$BETA_CLIENT"'

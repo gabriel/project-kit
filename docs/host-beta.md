@@ -1,15 +1,25 @@
 # GitHub Actions beta releases
 
-Use **Actions → Beta → Run workflow** on `main`. Select **Verify the release
-runner without publishing** to check the connection first. A normal manual
-dispatch requests a fresh `make beta`, even for a previously handled SHA.
-Rerunning a successful request does not request another release. An app may
-decide it has no changes to ship.
+After the main push checks pass, GitHub can ask a dedicated Mac to build,
+sign and **publish** the next beta. Publishing runs through `make beta`
+on the Mac. Pull requests continue to use the ordinary build and test jobs.
 
-For an app with a configured publishing task, keep the host entry point
-and delegate to mise from the app's Makefile. Verify that `mise beta` runs
-the intended publisher before enabling automatic requests. A fresh Mac
-starter only creates a ZIP.
+## Generate the workflow
+
+Start in a trusted Mac app checkout with [signed releases](mac-releases.md),
+a working update service, and `main` as the default branch. Verify that
+`release.toml` names the correct GitHub repository and that the local
+`mise beta` task calls its publisher. A fresh starter only creates a ZIP.
+Add [build and test CI](ci.md) if the app has no push workflow yet.
+
+```sh
+project-kit add beta-ci --print
+project-kit add beta-ci
+```
+
+The preview prints the exact `.github/workflows/beta.yml`. The installer
+preserves existing files. It creates a Makefile if missing. If you have
+one already, add this target or review the existing target before continuing.
 
 ```make
 .PHONY: beta
@@ -17,7 +27,22 @@ beta:
 	@mise run beta
 ```
 
-Automatic requests come from `workflow_run` after successful main pushes.
+Check `make -n beta` in the trusted checkout. Review and commit the
+workflow and Makefile. The command never registers a runner, installs a
+service or publishes a build. Automatic requests are off until enabled.
+
+The default trigger is the display name of `.github/workflows/ci.yml`.
+Give each push workflow a distinct, simple top-level `name:` on one line.
+For an organization, supply the trusted maintainer's login with `--actor`.
+For custom or path-filtered CI, list each filename with `--workflow`.
+Use the same options for preview, installation and host configuration.
+
+```sh
+project-kit add beta-ci --actor alice --workflow mac.yml --workflow tests.yml
+```
+
+Automatic requests use [`workflow_run`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
+after successful main pushes.
 For projects with multiple path-filtered workflows each completion can send
 a request. The host requires at least one configured push workflow and every
 push run on the current SHA to have succeeded, including for manual publication.
@@ -27,6 +52,7 @@ Newer main commits supersede waiting work. Publishers already started finish.
 
 ## Trust boundary
 
+Review [GitHub's guidance on self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
 Keep the signing account off general-purpose CI. Register a dedicated listener
 per repository with `--no-default-labels` and a unique label. Require approval
 for all outside contributors on public repositories. Restrict write access to
@@ -67,11 +93,25 @@ and release credentials. Set up the following private directories with mode
   `https://github.com/OWNER/REPO.git` as origin. Trust the reviewed mise
   configuration and check release credentials in that clone.
 
-A minimal configuration looks like this. Replace the sample paths, SHA and
-workflow names. Use `git rev-parse HEAD:.github/workflows/beta.yml` on the
-reviewed app commit for `workflow_blob`. A workflow edit needs a new review
-and local pin. The Beta workflow must use job name `Host beta` and run name
+A reviewed Project Kit checkout or unpacked CLI archive contains the
+publisher and `beta-runner/` files. As the signing user in the reviewed app checkout,
+print the entry for the private publisher's `apps` array. Supply the
+absolute path of the separate signing clone. Keep the repo name's case
+in the path. The runner name and label use the lowercased repo name.
+
+```sh
+project-kit add beta-ci --host-config "$HOME/.local/share/tart-betas/notes"
+```
+
+This only prints JSON. It checks that the generated workflow matches the
+working file and the Git blob in `HEAD`. Compare `workflow_blob` with
+`git rev-parse HEAD:.github/workflows/beta.yml` on the reviewed commit.
+Review any change before replacing the pin. The Beta workflow uses job
+name `Host beta` and run name
 `Beta SHA (workflow_run)`, `Beta SHA (workflow_dispatch)` or `Beta SHA (verify)`.
+
+Here is a minimal private configuration. When adding another app, preserve
+existing entries, queues, state and credentials.
 
 ```json
 {
@@ -83,16 +123,19 @@ and local pin. The Beta workflow must use job name `Host beta` and run name
     "runner": "host-beta-notes",
     "workflow_blob": "REVIEWED_BETA_YML_BLOB",
     "workflows": [".github/workflows/ci.yml"],
-    "checkout": "/Users/release/sources/notes",
+    "checkout": "/Users/release/.local/share/tart-betas/notes",
     "mise": true,
-    "build_dirs": ["/Volumes/External/Builds/Machine/Notes/worktrees/checkout-id"]
+    "env": {"USER": "release"}
   }]
 }
 ```
 
 Set `volume_uuid` from `diskutil info -plist` to check disk identity. The
-publisher uses `Builds` on this volume. Supply the actual checkout-specific
-directories for activity markers. Optional `env` is for per-app paths.
+publisher uses `Builds` on this volume. For apps using `Machine/`, add
+the actual worktree-specific paths to `build_dirs` so the host refreshes
+each `.active` marker before building. The generated `env.USER` supplies the
+signing login to XcodeGen in the publisher's clean environment. Check it
+on the signing Mac. Use `env` for additional per-app paths.
 `release_subject` is a Python regex. Auto requests skip ranges where every
 first-parent commit subject since the previous handled revision matches.
 For a new installation seed each state file with
@@ -113,7 +156,29 @@ file. Use a single user LaunchAgent pointing to the app's named executable
 with `QueueDirectories` listing all absolute inbox paths, no timer, and
 private stdout and stderr files. Keep the account logged in. Run
 `"./Tart CI Beta Publisher" --check` from the private directory to inspect
-live CI without publishing, then verify the manual workflow on each repo.
+live CI without publishing.
+
+## Verify and enable
+
+1. Confirm the repository's dedicated runner is online with just its
+   `tart-beta-notes` label. Merge the reviewed workflow into `main` and
+   let push CI finish. GitHub runs this workflow from the default branch.
+2. In **Actions → Beta → Run workflow**, select `main` and leave **Verify
+   the release runner without publishing** checked. Look for the expected
+   SHA, `Push CI: passed` and `No publication`. This checks the job,
+   actor, pin and host connection without calling `make beta`.
+3. To allow automatic publication, add the **repository variable**
+   `PROJECT_KIT_AUTO_BETA` with value `true` under **Settings → Secrets
+   and variables → Actions → Variables**. The next qualifying push can
+   publish. Changing the variable alone does not start a run. If the host
+   is already provisioned and you want the merge itself to publish, pin
+   the reviewed workflow and enable this variable before the merge.
+4. To pause new automatic requests, remove the variable or set it to
+   `false`. Inspect queued work separately. Do not interrupt active signing.
+
+An unchecked manual dispatch explicitly requests publication even while
+automatic requests are off. It can publish another beta for the same SHA.
+Rerunning the same successful dispatch never requests a second release.
 
 ## Recovery
 

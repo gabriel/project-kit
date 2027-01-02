@@ -9,6 +9,7 @@ import shlex
 import tomllib
 
 from project import output, require, run
+import beta_ci
 import mac_release_setup
 import runner_setup
 import testflight
@@ -66,8 +67,12 @@ def add_commands(commands):
                     help="Prepare SwiftDepot and compiler caches (automatic for SwiftDepot projects)")
     ci.add_argument("--no-hosted-cache", action="store_true",
                     help="Keep SwiftDepot downloads out of GitHub's cache, including on public repositories")
+    ci.add_argument("--beta-local", action="store_true",
+                    help="Save a test-only APPBeta.zip with mise beta-local on hosted macOS (requires --app)")
     runner_setup.policy_arguments(ci)
-    for kind in (mac, release, ios, depot, ci):
+    beta = kinds.add_parser("beta-ci", help="Request a signed Mac beta after successful main CI")
+    beta_ci.add_arguments(beta)
+    for kind in (mac, release, ios, depot, ci, beta):
         kind.add_argument("directory", nargs="?", type=Path, default=Path("."))
 
 
@@ -294,11 +299,17 @@ def add_ci(root, args, tasks):
     if runner in runner_setup.POOLS:
         require(args.repo, "Supply --repo OWNER/REPOSITORY for a Tart runner.")
     else:
-        require(not args.actor and args.tasks != "gui", "Use a Tart runner for --actor or --tasks gui.")
+        require(not args.actor or args.beta_local, "Use a Tart runner or --beta-local for --actor.")
+        require(args.tasks != "gui", "Use a Tart runner for --tasks gui.")
     require(runner != "ubuntu-24.04" or not cache, "SwiftDepot needs macOS.")
     require(args.tasks != "swiftdepot" or cache, "The swiftdepot tasks require --swift-cache.")
     body = ci_workflow(runner, args.tasks, cache, app=args.app, repo=args.repo,
                        actor=args.actor, branch=args.branch, hosted_cache=not args.no_hosted_cache)
+    if args.beta_local:
+        require(runner == "macos-26" and args.tasks == "mise" and "beta-local" in tasks,
+                "Use --beta-local with hosted macOS and a local mise beta-local task.")
+        require(args.app and " " not in args.app, "Supply --app NAME for dist/NAMEBeta.zip.")
+        body += "      beta-local: ${{ github.event_name == 'workflow_dispatch' || vars.PROJECT_KIT_AUTO_BETA != 'true' }}\n"
     if args.preview:
         return print(body, end="")
 
@@ -322,6 +333,8 @@ def add(args):
         return mac_release_setup.install(root, args, tasks, apple_files)
     if args.kind == "ci":
         return add_ci(root, args, tasks)
+    if args.kind == "beta-ci":
+        return beta_ci.install(root, args, tasks)
     task = {"mac": "beta", "ios": "testflight", "swiftdepot": "swiftdepot"}[args.kind]
     require(task not in tasks, f"mise {task} already exists. Leaving the checkout unchanged.")
     if args.kind == "swiftdepot":

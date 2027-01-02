@@ -16,6 +16,9 @@ if [[ $# -gt 0 ]]; then
   tool="$work/project-kit"
   ln -s "project-kit-$version/project-kit" "$tool"
   test "$("$tool" --version)" = "project-kit $version"
+  test -x "$work/project-kit-$version/Tart CI Beta Publisher"
+  test -f "$work/project-kit-$version/host_beta.py"
+  test -x "$work/project-kit-$version/beta-runner/Tart CI Release Runner"
 fi
 cd "$work"
 export MISE_TRUSTED_CONFIG_PATHS="$(pwd -P)"
@@ -143,12 +146,16 @@ import DepotKit
   test "$(git ls-files -o --exclude-standard -- "$shared")" = "$shared"
 )
 
-"$tool" new mac "$work/Updates" --bundle-id org.example.Updates
+"$tool" new mac "$work/Updates" --bundle-id org.example.Updates --ci
 (
   cd "$work/Updates"
   "$tool" add mac-release --starter --repo example/Updates --bundle-id org.example.Updates \
     --domain https://updates.example.org --identity "Developer ID Application: Example" \
     --public-key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  "$tool" add beta-ci
+  "$tool" add beta-ci --print | cmp - .github/workflows/beta.yml
+  test "$(make -n beta)" = "mise run beta"
+  "$tool" add ci --app Updates --beta-local --print | grep -q 'beta-local:'
   node --test website/worker.test.js
   mise resolve
   mise build
@@ -159,6 +166,16 @@ import DepotKit
     exit 1
   fi
   "$tool" distribution-env | grep 'UPDATES_SPARKLE_FEED_URL=https://updates.example.org/appcast.xml'
+  # With release.toml present the hosted build must still skip publishing.
+  PROJECT_KIT_ROOT="$work/no-publisher" mise beta-local
+  ditto -x -k dist/UpdatesBeta.zip "$work/extracted"
+  beta="$work/extracted/UpdatesBeta.app"
+  codesign --verify --deep --strict "$beta"
+  test "$(plutil -extract CFBundleIdentifier raw "$beta/Contents/Info.plist")" = org.example.Updates.beta
+  if plutil -extract SUFeedURL raw "$beta/Contents/Info.plist" > /dev/null 2>&1; then
+    echo "Local beta should not check for updates" >&2
+    exit 1
+  fi
 )
 
 "$tool" new rust "$work/greet"

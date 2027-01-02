@@ -216,6 +216,30 @@ It doesn't publish a release or require a running update service.
 After publication, use `mise verify-download VERSION` to compare the public
 feed and installer with the latest prepared release without publishing again.
 
+### Stable releases and automatic betas
+
+[Stable and beta installers](docs/mac-releases.md#stable-and-beta-channels)
+share one signed Sparkle feed. The first signed install sets the default
+channel. Users can opt into beta updates and still receive stable releases.
+Publish stable builds explicitly with `mise release VERSION BUILD` followed
+by `mise publish VERSION BUILD`.
+
+For a test ZIP without publication, run `mise beta-local`. To build it
+automatically after hosted tests, use [`project-kit add ci Notes --app Notes --beta-local`](docs/ci.md#test-only-mac-betas).
+
+For an app with signed releases and a main push workflow, preview and add
+the separate GitHub Actions workflow for betas.
+
+```sh
+project-kit add beta-ci Notes --print
+project-kit add beta-ci Notes
+```
+
+The workflow requests a beta from a dedicated signing Mac. Follow
+[host setup and verification](docs/host-beta.md) before enabling the
+`PROJECT_KIT_AUTO_BETA` repository variable. Every qualifying push can
+**publish a new beta**. Signing credentials stay off GitHub Actions.
+
 ## iOS TestFlight
 
 Create an [App Store Connect app record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
