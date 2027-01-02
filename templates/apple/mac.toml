@@ -11,3 +11,8 @@ python3 -B scripts/packages.py mac -quiet -configuration Debug \
 description = "Package a Mac beta, or publish with the configured release.toml workflow"
 depends = ["setup"]
 run = "bash scripts/beta.sh"
+
+[tasks.beta-local]
+description = "Package an ad hoc beta ZIP without signing credentials or publication"
+depends = ["setup"]
+run = "bash scripts/beta.sh --local"

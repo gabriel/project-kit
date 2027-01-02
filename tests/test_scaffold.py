@@ -32,9 +32,9 @@ class ScaffoldTests(unittest.TestCase):
 
     def test_standalone_projects_have_only_their_platform_tasks(self):
         for kind, extra in (
-            ("mac", {"mac-build", "beta"}),
+            ("mac", {"mac-build", "beta", "beta-local"}),
             ("ios", {"ios-build", "testflight", "ios-archive", "ios-upload"}),
-            ("apple", {"mac-build", "beta", "ios-build", "testflight", "ios-archive", "ios-upload"}),
+            ("apple", {"mac-build", "beta", "beta-local", "ios-build", "testflight", "ios-archive", "ios-upload"}),
             ("rust", {"release"}),
         ):
             with self.subTest(kind=kind):
@@ -132,6 +132,21 @@ class ScaffoldTests(unittest.TestCase):
         (app / "release.toml").write_text('workflow = "signed"\n')
         subprocess.run(command, cwd=app, env=env, check=True)
         self.assertEqual((app / "calls").read_text().splitlines(), ["beta", "1.0.0-beta.1", "2"])
+
+    def test_local_beta_never_runs_the_configured_publisher_or_distribution_signing(self):
+        self.invoke("new", "mac", "Notes")
+        app = self.root / "Notes"
+        (app / "release.toml").write_text('workflow = "signed"\n')
+        config = tomllib.loads((app / "mise.toml").read_text())
+        tools = self.tool("project-kit", "exit 17").parent
+        self.tool("python3", 'test -z "${MAC_DEVELOPER_ID:-}${MAC_NOTARY_PROFILE:-}"')
+        self.tool("codesign", 'test "$1" = --verify')
+        self.tool("ditto", 'touch "$5"')
+        env = dict(self.env, PATH=f"{tools}:/bin:/usr/bin", PROJECT_KIT_ROOT=str(tools),
+                   MAC_DEVELOPER_ID="Developer ID Application: Example", MAC_NOTARY_PROFILE="private")
+        subprocess.run(config["tasks"]["beta-local"]["run"].split(), cwd=app, env=env,
+                       capture_output=True, check=True)
+        self.assertTrue((app / "dist/NotesBeta.zip").is_file())
 
     def test_mac_beta_never_downgrades_partial_or_failed_signing_to_local_only(self):
         self.invoke("new", "mac", "Notes")

@@ -1,8 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-# A configured app owns its build scripts, signing and publication settings.
-if [[ -e release.toml ]]; then
+# The hosted CI task must stay local even after the app adopts signed releases.
+if [[ "${1:-}" == --local ]]; then
+  shift
+  unset MAC_DEVELOPER_ID MAC_NOTARY_PROFILE
+elif [[ -e release.toml ]]; then
   exec "${PROJECT_KIT_ROOT:+$PROJECT_KIT_ROOT/}project-kit" beta "$@"
 fi
 
